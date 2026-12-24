@@ -1,0 +1,343 @@
+#!/usr/bin/env bash
+# Checks workflow-overview against stand-ins for everything it reads, never the real machine.
+# Usage: overview-test.sh <workflow-overview>
+# shellcheck disable=SC2016
+set -euo pipefail
+
+overview=$(realpath "$1")
+tmp=$(mktemp -d)
+trap 'rm -rf -- "${tmp:?}"' EXIT
+export HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run XDG_STATE_HOME=$tmp/state TZ=UTC
+export WORKFLOW_REPOS_DIR=$tmp/repos WORKFLOW_NOTES_DIR=$tmp/repos/notes WORKFLOW_ORCHESTRATOR_DIR=$tmp/data
+export WORKFLOW_OVERVIEW_BIN=$tmp/bin WORKFLOW_OVERVIEW_PROC=$tmp/proc
+# So that a busy machine fails no part.
+export WORKFLOW_OVERVIEW_PART_SECONDS=120
+export GIT_CONFIG_GLOBAL=$tmp/gitconfig GIT_CONFIG_NOSYSTEM=1
+start=$(date -d '2026-03-04 12:00' +%s)
+clock() { export WORKFLOW_OVERVIEW_NOW=$((start + $1 * 60)); } # <minutes>
+
+fail() {
+    echo "FAILED: $*" >&2
+    exit 1
+}
+ok() { echo "ok: $*"; }
+has() { # <what> <text> <pattern>
+    grep -qE -- "$3" <<<"$2" || fail "$1: no '$3' in:
+$2"
+}
+hasnt() {
+    ! grep -qE -- "$3" <<<"$2" || fail "$1: '$3' in:
+$2"
+}
+silent() { # <what>
+    local got
+    got=$("$overview" --new 2>&1) || fail "$1: --new failed: $got"
+    [[ -z $got ]] || fail "$1: --new printed: $got"
+}
+# Exactly one line is new, and it matches; it stays new until --seen has shown it.
+one_new() { # <what> <pattern>
+    local got
+    got=$("$overview" --new 2>&1)
+    [[ $(wc -l <<<"$got") == 1 ]] || fail "$1: wanted one new line, got: $got"
+    has "$1" "$got" "$2"
+    [[ $("$overview" --new) == "$got" ]] || fail "$1: a second --new differs"
+    got=$("$overview" --seen)
+    has "$1, --seen" "$got" "^new since"
+    has "$1, --seen" "$got" "^  $2"
+    silent "$1, once seen"
+    ok "$1"
+}
+
+mkdir -p "$HOME/.claude/sessions" "$tmp"/{run/workflow-locks,state/claude-usage,repos,data,bin,proc/pressure,panes,answers}
+printf '[user]\nname=t\nemail=t@example.org\n[init]\ndefaultBranch=main\n' >"$GIT_CONFIG_GLOBAL"
+
+# Each stand-in prints its file in answers/, or fails when there is none.
+stand_in() { # <command> <answer file, a shell word>
+    printf '#!%s\ncat "%s/answers/"%s 2>/dev/null\n' "$BASH" "$tmp" "$2" >"$tmp/bin/$1"
+    chmod +x "$tmp/bin/$1"
+}
+stand_in workflow-slots slots
+stand_in workflow-checkin checkin
+stand_in workflow-projects projects
+stand_in nproc nproc
+stand_in df df
+stand_in systemctl '"syncthing.$([[ $1 == --user ]] && echo user || echo system)"'
+printf '#!%s\nfor id; do :; done\ncat "%s/panes/$id"\n' "$BASH" "$tmp" >"$tmp/bin/tmux"
+chmod +x "$tmp/bin/tmux"
+
+slots() { # <cap> <coexist's> <media's>
+    jq -n --argjson cap "$1" --argjson c "$2" --argjson m "$3" '{cap: $cap, taken: ($c + $m), free: ($cap - $c - $m), holders:
+        [{repo: "/r/coexist", session: "s1", count: $c}, {repo: "/r/media", session: "s2", count: $m}]
+        | map(select(.count > 0) + {since: "2026-03-04T10:00:00Z", pid: 1})}' >"$tmp/answers/slots"
+}
+process() { # <pid> <start ticks> <comm> [<child>] ; its command line is read from stdin
+    mkdir -p "$tmp/proc/$1/task/$1"
+    echo "$1 ($3) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 $2 0 0" >"$tmp/proc/$1/stat"
+    echo "$3" >"$tmp/proc/$1/comm"
+    printf '%s' "${4-}" >"$tmp/proc/$1/task/$1/children"
+    tr '\n' '\0' >"$tmp/proc/$1/cmdline"
+}
+session() { # <pid> <repo> <status> <minute it changed> [<agent>]
+    [[ -e $tmp/proc/$1 ]] || process "$1" 500 claude </dev/null
+    jq -ncj --argjson pid "$1" --arg cwd "/r/$2" --arg status "$3" --argjson at "$(((start + $4 * 60) * 1000 + 123))" --arg agent "${5-}" \
+        '{pid: $pid, procStart: "500", name: "\($cwd) work", cwd: $cwd, status: $status, statusUpdatedAt: $at,
+          tmux: "__ai_leads__:@\($pid).%\($pid)"}
+         + if $agent == "" then {} else {agent: $agent} end + if $status == "waiting" then {waitingFor: "dialog open"} else {} end' \
+        >"$HOME/.claude/sessions/$1.json"
+}
+rule=────────────────────
+pane() { # <pid> <lines above the input box...>
+    local pid=$1
+    shift
+    printf '%s\n' "$@" "$rule" '❯ is that all?' "$rule" '  -- INSERT -- ⏵⏵ bypass permissions on' '  ● main' >"$tmp/panes/%$pid"
+}
+machine() { # <load> <cpu pressure> <memory GB> <disk GB>
+    echo "$1.50 $1.20 $1.10 3/900 77" >"$tmp/proc/loadavg"
+    printf 'some avg10=5.00 avg60=9.00 avg300=%s.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' "$2" \
+        >"$tmp/proc/pressure/cpu"
+    printf 'MemTotal: 65000000 kB\nMemAvailable: %s kB\n' $(($3 * 1048576 + 1000)) >"$tmp/proc/meminfo"
+    printf 'Avail\n %sG\n' "$4" >"$tmp/answers/df"
+}
+usage() { # <weekly percent> <its reset> [<fetched>]
+    jq -n --argjson percent "$1" --arg resets "$2" --arg fetched "${3:-2026-03-04T12:00:00.123Z}" '{snapshot: {fetched_at: $fetched,
+        limits: [{kind: "session", group: "session", label: "Session", percent: 99, resets_at: null},
+            {kind: "weekly_all", group: "weekly", label: "Weekly", model: null, percent: $percent, resets_at: $resets}]},
+        forecasts: {weekly_all: {pace_per_hour: 5.26}}}' >"$XDG_STATE_HOME/claude-usage/state.json"
+}
+lock_record() { # <file> <pid> <options and command> <minutes ago>
+    printf '%s\n' "$2" "$(awk '{ print $22 }' "$tmp/proc/$2/stat")" "media (worktree agent-abc)" "media work" "2026-03-04 11:00:00" "$3" \
+        >"$XDG_RUNTIME_DIR/workflow-locks/$1"
+    touch -d "@$((WORKFLOW_OVERVIEW_NOW - $4 * 60))" "$XDG_RUNTIME_DIR/workflow-locks/$1"
+}
+
+git init -q "$tmp/remote" --bare
+git init -q "$WORKFLOW_NOTES_DIR"
+notes() { git -C "$WORKFLOW_NOTES_DIR" "$@"; }
+commit() { # <repo directory> <minute> <subject>
+    GIT_AUTHOR_DATE="@$((start + $2 * 60)) +0000" GIT_COMMITTER_DATE="@$((start + $2 * 60)) +0000" \
+        git -C "$1" commit -q --allow-empty -m "$3"
+}
+commit "$WORKFLOW_NOTES_DIR" -300 "docs: first"
+notes remote add origin "$tmp/remote"
+notes push -q -u origin main
+git init -q "$tmp/repos/coexist"
+commit "$tmp/repos/coexist" -180 "feat: old one"
+commit "$tmp/repos/coexist" -20 "feat: landed lately"
+
+clock 0
+echo "1000000.00 1.00" >"$tmp/proc/uptime"
+slots 14 2 1
+: >"$tmp/answers/checkin"
+printf '%s\n' "current  $tmp/repos/coexist  status x  read y" "gone  $tmp/data/projects/x.md" >"$tmp/answers/projects"
+echo 24 >"$tmp/answers/nproc"
+echo inactive >"$tmp/answers/syncthing.system"
+echo inactive >"$tmp/answers/syncthing.user"
+session 11 orchestrator busy 0 orchestrator
+session 12 media busy 0
+session 13 coexist shell -5
+pane 12 '● Shall I land it?' '  More text.' '✻ Thinking… (4s · 1k tokens)'
+pane 13 '● It landed.' '✻ Baked for 3s · done 11:55 AM'
+machine 50 30 40 300
+usage 30 2026-03-09T23:00:00Z
+
+# Before any look.
+[[ $("$overview" --new) == "no last look is recorded"* ]] || fail "--new without a record is silent"
+got=$("$overview")
+[[ ! -e $XDG_RUNTIME_DIR/workflow-overview ]] || fail "the plain view recorded a look"
+has "slots" "$got" '^slots: 3 of 14 taken, 11 free$'
+has "slots" "$got" '^  coexist 2 since 10:00, media 1 since 10:00$'
+has "sessions" "$got" '^  media \(/r/media work\): working 0m$'
+has "sessions" "$got" '^  coexist \(/r/coexist work\): only background work 5m$'
+hasnt "the orchestrator itself" "$got" 'orchestrator'
+has "machine" "$got" 'load 50.50 50.20 50.10 on 24 cores, CPU pressure 5% now, 30% over 5 min, 40 GB memory available, 300 GB disk free'
+has "landings" "$got" '^landings since 11:00:$'
+has "landings" "$got" '^  coexist 1: 11:40 [0-9a-f]+ feat: landed lately$'
+has "landings since" "$("$overview" --since 08:00)" '^  coexist 2: '
+has "a time still to come is yesterday's" "$("$overview" --since 13:00)" '^  coexist 2: '
+has "notes" "$got" '^notes: 0 commits not pushed, 0 files uncommitted$'
+has "syncthing" "$got" '^syncthing \(user\): inactive$'
+has "usage" "$got" '^usage: Session 99%; Weekly 30%, 5.3% an hour$'
+hasnt "all parts read" "$got" "can't"
+"$overview" --seen >/dev/null
+silent "right after a look"
+has "nothing new" "$("$overview" --seen)" '^nothing new since 12:00$'
+ok "the whole view, and no news after a look"
+
+# What moves without being news.
+clock 2
+machine 143 79 13 251
+usage 84 2026-03-09T22:59:59.700Z
+commit "$tmp/repos/coexist" 1 "feat: another"
+commit "$WORKFLOW_NOTES_DIR" 1 "docs: second"
+session 12 media shell 1
+: >"$HOME/.claude/sessions/99.json"
+process 20 100 workflow-lock </dev/null
+lock_record machine.lock.20.holder 20 '--build nix develop -c cargo\ test' 17
+silent "ordinary changes"
+got=$("$overview")
+has "locks" "$got" '^locks: 1 builds and 0 quiet or load runs hold the machine, 0 waiting$'
+has "locks" "$got" '^  17m build: media \(abc\): cargo test$'
+lock_record machine.lock.20.holder 20 '--quiet bench' 3
+lock_record need-gpu.lock.20.waiter 20 '--quiet --need=gpu bench' 2
+got=$("$overview")
+has "a quiet run" "$got" '0 builds and 1 quiet or load runs hold the machine, 1 waiting'
+has "a quiet run" "$got" '^  waiting 2m gpu: '
+rm "$XDG_RUNTIME_DIR"/workflow-locks/*
+lock_record machine.lock.20.holder 20 '--build x' 1
+sed -i '2s/.*/7/' "$XDG_RUNTIME_DIR/workflow-locks/machine.lock.20.holder"
+has "a dead holder" "$("$overview")" '^locks: 0 builds'
+rm "$XDG_RUNTIME_DIR"/workflow-locks/*
+ok "load, landings, commits and builds alone aren't news"
+
+slots 14 3 1
+one_new "a lead took a slot" 'slots: coexist holds 3, 10 free'
+slots 14 3 0
+one_new "a lead gave its slots back" 'slots: media gave its slots back'
+slots 20 3 0
+one_new "the cap changed" 'slots: the cap is now 20'
+
+session 14 hearth busy 1
+pane 14 '● Working on it.'
+one_new "a session started" 'session started: hearth \(/r/hearth work\)'
+rm -r "$tmp/proc/14"
+one_new "a session ended" 'session ended: hearth'
+
+pane 13 '● Two ways to go.' '  Shall I land it now, or wait for the test?' '✻ Baked for 3s · done 11:55 AM' \
+    '● Agent "x" is waiting on its own background work · 2m' ''
+one_new "a question" 'question: coexist .* asks: Shall I land it now, or wait for the test\?'
+has "a question in the view" "$("$overview")" 'coexist .*ASKS: Shall I land it now'
+pane 13 '● Asking on the phone.' '● hub - ask (MCP)(question: "May I delete it?")' '✻ Baked for 3s · done 11:55 AM'
+one_new "a question by tool" 'question: coexist .* asks: hub - ask .*May I delete it\?'
+pane 13 '● Is it done?' '❯ yes' '✻ Baked for 3s · done 11:55 AM'
+silent "a question already answered"
+
+session 12 media waiting 2
+printf '%s\n' '● Bash(rm x)' "$rule" ' Bash command' '   rm x' ' Do you want to proceed?' ' ❯ 1. Yes' '   2. No' ' Esc to cancel' >"$tmp/panes/%12"
+one_new "a permission prompt" 'prompt: media .* shows: Do you want to proceed\?'
+rm "$tmp/panes/%12"
+one_new "a pane that can't be read, in a waiting session" 'prompt: media .* shows: dialog open'
+session 12 media busy 2
+one_new "a pane that can't be read" "session: the pane of media .* can't be read"
+pane 12 '● Fine.'
+silent "a pane that can be read again"
+
+session 12 media idle 2
+clock 21
+silent "19 minutes idle"
+clock 22
+one_new "20 minutes idle" 'idle: media .* for 20m'
+clock 25
+silent "the same idle stretch"
+
+machine 144 79 13 251
+one_new "load over the limit" 'load: 144.20 over 5 min, past the limit of 144'
+machine 100 79 13 251
+silent "load just under the limit again"
+machine 95 79 13 251
+one_new "load back to calm" 'load: 95.20 over 5 min, back from'
+machine 95 80 13 251
+one_new "CPU pressure" 'load: CPU pressure 80%'
+machine 95 80 7 251
+one_new "memory" 'memory: 7 GB available, past the limit of 8'
+machine 95 80 7 201
+one_new "a fast fall of the disk" 'disk: 201 GB free, 50 less than at the last look'
+machine 95 80 7 152
+silent "49 GB less"
+machine 95 80 7 149
+"$overview" --new | grep -q 'disk: 149 GB free, past the limit of 150' || fail "disk under its limit"
+"$overview" --seen >/dev/null
+machine 95 80 7 170
+silent "disk just over its limit"
+machine 95 80 7 180
+one_new "disk back" 'disk: 180 GB free, back from'
+
+echo active >"$tmp/answers/syncthing.system"
+one_new "syncthing started" 'syncthing: the system service is now active'
+
+usage 85 2026-03-09T23:00:00Z
+one_new "a weekly limit at 85%" 'usage: Weekly at 85%'
+usage 94 2026-03-09T23:00:00Z
+silent "94%"
+usage 100 2026-03-09T23:00:00Z
+one_new "a weekly limit at 100%" 'usage: Weekly at 100%'
+usage 100 2026-03-16T23:00:00Z
+one_new "a new week" 'usage: Weekly has a new reset time'
+clock 30
+usage 100 2026-03-16T23:00:00Z 2026-03-04T12:00:00Z
+one_new "an old usage reading" "usage: the daemon's last reading is 30m old"
+
+echo 'lock: held 16 min by media, session "m", pid 5: --build x' >"$tmp/answers/checkin"
+echo 'housekeeping: worktree x (y): in main' >>"$tmp/answers/checkin"
+silent "a long hold nobody waits for"
+echo 'lock: waited 12 min for the machine: media, session "m", pid 5: --build x' >"$tmp/answers/checkin"
+one_new "a long wait" 'lock: waited 12 min for the machine'
+echo 'lock: waited 14 min for the machine: hearth, session "h", pid 6: --build x' >"$tmp/answers/checkin"
+silent "another long wait for the same lock"
+echo 'lock: hung? pid 5 holds the machine and its processes have used no CPU for 11 min: x' >"$tmp/answers/checkin"
+one_new "a hung holder" 'lock: hung. pid 5 holds the machine'
+echo 'agent: general-purpose "reflect" (agent-a1b2) working, no transcript write for 21 min' >"$tmp/answers/checkin"
+one_new "an agent of the orchestrator's" 'agent: general-purpose "reflect" .agent-a1b2. working'
+rm "$tmp/answers/checkin"
+one_new "workflow-checkin fails" "locks: long waits and hung runs can't be read"
+: >"$tmp/answers/checkin"
+
+# Started 45, 44 and 60 minutes before the machine's 1,000,000 seconds.
+process 31 $(((1000000 - 3600) * 100)) flock "32 " <<<$'flock\n-o\n/tmp/q.lock\nsleep\n9'
+process 33 $(((1000000 - 2640) * 100)) flock <<<$'flock\n-o\n/tmp/q.lock\nsleep\n9'
+process 34 $(((1000000 - 9000) * 100)) flock <<<$'flock\n-n\n9'
+silent "44 minutes in a queue"
+has "a hand-made queue" "$("$overview")" '^  flock /tmp/q.lock: 1 waiting, the longest 44m, held by a run started 1h00 ago$'
+process 33 $(((1000000 - 2700) * 100)) flock <<<$'flock\n-o\n/tmp/q.lock\nsleep\n9'
+one_new "45 minutes in a queue" 'queue: flock /tmp/q.lock: 1 waiting'
+
+printf '%s\n' 20 100 media "media work" "2026-03-04 11:46:00" "workflow-land b" "2026-03-04 11:46:00" worktree-b checking \
+    >"$XDG_RUNTIME_DIR/workflow-locks/land.20.run"
+silent "a landing of 44 minutes"
+clock 31
+one_new "a landing of 45 minutes" 'landing: media worktree-b has run for 45m'
+has "the landing in the view" "$("$overview")" '^  landing 45m: media: worktree-b checking$'
+
+clock 45
+silent "a commit 44 minutes unpushed"
+clock 46
+one_new "a commit 45 minutes unpushed" 'notes: 1 commits not pushed, the oldest 45m old; run workflow-notes sync'
+notes push -q origin main
+git clone -q "$tmp/remote" "$tmp/other"
+commit "$tmp/other" 46 "docs: from elsewhere"
+git -C "$tmp/other" push -q origin main
+one_new "a commit from another machine" "notes: the remote has commits that aren't here"
+mv "$tmp/remote" "$tmp/away"
+one_new "the remote is gone" "notes: the remote can't be reached"
+mv "$tmp/away" "$tmp/remote"
+"$overview" --seen >/dev/null
+
+# A part that can't be read says so, and the others still print.
+mv "$tmp/answers/slots" "$tmp/slots-away"
+one_new "slots can't be read" "slots: can't be read"
+got=$("$overview")
+has "the view without slots" "$got" "^slots: can't be read"
+has "the view without slots" "$got" '^usage: '
+mv "$tmp/slots-away" "$tmp/answers/slots"
+silent "slots can be read again, unchanged"
+printf '#!%s\nsleep 30\n' "$BASH" >"$tmp/bin/systemctl"
+got=$(WORKFLOW_OVERVIEW_PART_SECONDS=2 "$overview" --new)
+has "a part that hangs" "$got" "^services: can't be read$"
+stand_in systemctl '"syncthing.$([[ $1 == --user ]] && echo user || echo system)"'
+ok "a part that hangs is ended"
+
+looked=$(<"$XDG_RUNTIME_DIR/workflow-overview/looked")
+export WORKFLOW_OVERVIEW_NOW=$((looked + 44 * 60 + 59))
+hasnt "44 minutes without a look" "$("$overview" --new)" 'last look'
+export WORKFLOW_OVERVIEW_NOW=$((looked + 45 * 60))
+has "45 minutes without a look" "$("$overview" --new)" '^the last look was 45m ago$'
+ok "the longest silence"
+
+for args in "--nope" "--since" "--since 25:00" "--new --seen" "--new --since 10:00"; do
+    code=0
+    # shellcheck disable=SC2086
+    "$overview" $args >/dev/null 2>&1 || code=$?
+    [[ $code == 2 ]] || fail "bad usage '$args' exits $code"
+done
+has "--help" "$("$overview" --help)" '^Usage: workflow-overview'
+ok "usage"
+echo "all passed"

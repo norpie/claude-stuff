@@ -1,0 +1,525 @@
+#!/usr/bin/env bash
+# What the machine's orchestrator reads at a check-in: every repo's slots, leads, locks and landings, on one screen.
+set -euo pipefail
+# The panes are matched on characters outside ASCII.
+export LC_ALL=C.UTF-8
+
+usage() {
+    cat <<'EOF'
+Usage: workflow-overview [--since HH:MM]
+       workflow-overview --seen [--since HH:MM]
+       workflow-overview --new
+
+  (no option)  print slots, sessions, locks, load, memory, disk, landings, the notes repo, syncthing and usage
+  --seen       the same, after a list of what is new since the last --seen, and record it as seen.
+               Only the orchestrator runs this
+  --new        print only what is new since the last --seen, and nothing when nothing is; records nothing
+  --since      list the landings since this time (default: the last --seen, or an hour ago without one)
+
+New is: another holder or number of slots, or another cap; a session that started, ended, shows a prompt, ended
+its turn with a question, or has been idle for 20 minutes; a hung lock holder, a long wait for a lock (as
+workflow-checkin has them), 45 minutes in a hand-made flock queue or in a landing; load, CPU pressure, memory or
+disk crossing a limit, either way, and 50 GB less disk; syncthing starting or stopping; commits on the notes repo's
+remote that aren't here, or here and unpushed for 45 minutes; a weekly limit passing 85, 95 or 100% or resetting;
+a part that can't be read; and 45 minutes without a --seen. Landings are only listed.
+
+It changes nothing it looks at. The record is in $XDG_RUNTIME_DIR/workflow-overview.
+EOF
+}
+
+bad_usage() {
+    echo "workflow-overview: $* (see --help)" >&2
+    exit 2
+}
+
+# For the tests: commands to use before the real ones, the clock, /proc and a part's time limit.
+[[ -z ${WORKFLOW_OVERVIEW_BIN-} ]] || PATH=$WORKFLOW_OVERVIEW_BIN:$PATH
+now=${WORKFLOW_OVERVIEW_NOW:-$(date +%s)}
+proc=${WORKFLOW_OVERVIEW_PROC:-/proc}
+# Under the 30 s the hub mod gives the whole run.
+part_seconds=${WORKFLOW_OVERVIEW_PART_SECONDS:-20}
+
+longest_silence=45
+idle_minutes=20
+queue_minutes=45
+landing_minutes=45
+unpushed_minutes=45
+disk_fall_gb=50
+
+runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+state=$runtime/workflow-overview
+locks=$runtime/workflow-locks
+data=${WORKFLOW_ORCHESTRATOR_DIR:-$HOME/.claude/orchestrator}
+notes=${WORKFLOW_NOTES_DIR:-$HOME/repos/notes}
+
+# A part prints its lines for the screen and records facts, one per line, tab-separated: type, key, value, the
+# words for it when it is new and the words for when it is gone. The types:
+#   state   new when the value differs from the seen one, or when the fact is gone
+#   alarm   new when it wasn't seen with this value; its end isn't news
+#   record  never new; kept for the part's own comparison with the last look
+fact() { # <type> <key> <value> [<new>] [<gone>]
+    local field out=''
+    for field in "$1" "$2" "$3" "${4:--}" "${5:--}"; do out+="${field//[$'\t\n']/ }"$'\t'; done
+    printf '%s\n' "${out%$'\t'}" >>"$facts"
+}
+
+seen_value() { # <key>
+    [[ ! -f $state/$part ]] || awk -F'\t' -v key="$1" '$2 == key { print $3; exit }' "$state/$part"
+}
+
+start_ticks() {
+    local stat
+    { stat=$(<"$proc/$1/stat"); } 2>/dev/null || return 1
+    stat=${stat##*) }
+    # shellcheck disable=SC2086
+    set -- $stat
+    echo "${20}"
+}
+
+ago() { # <seconds>
+    local minutes=$(($1 / 60))
+    if ((minutes < 60)); then echo "${minutes}m"; else echo "$((minutes / 60))h$(printf '%02d' $((minutes % 60)))"; fi
+}
+
+# A value past its limit stays "over" until it is back at the calmer figure, so hovering around the limit is one crossing.
+crossing() { # <key> <value> <limit> <calm> <words>; a limit below the calm figure is a lower one
+    local over=ok
+    if (($3 > $4)); then
+        if (($2 >= $3)) || { (($2 >= $4)) && [[ $(seen_value "$1") == over ]]; }; then over=over; fi
+    elif (($2 < $3)) || { (($2 < $4)) && [[ $(seen_value "$1") == over ]]; }; then
+        over=over
+    fi
+    if [[ $over == over ]]; then
+        fact state "$1" over "$5, past the limit of $3"
+    else
+        fact state "$1" ok "$5, back from past the limit of $3"
+    fi
+}
+
+part_slots() {
+    local json cap taken free repo session count since holders=''
+    json=$(workflow-slots status --json)
+    read -r cap taken free < <(jq -r '"\(.cap) \(.taken) \(.free)"' <<<"$json")
+    echo "slots: $taken of $cap taken, $free free"
+    fact state cap "$cap" "slots: the cap is now $cap"
+    while IFS=$'\t' read -r repo session count since; do
+        repo=${repo##*/}
+        holders+=", $repo $count since $(date -d "$since" +%H:%M)"
+        fact state "$repo.$session" "$count" "slots: $repo holds $count, $free free" "slots: $repo gave its slots back"
+    done < <(jq -r '.holders[] | [.repo, .session, .count, .since] | @tsv' <<<"$json")
+    [[ -z $holders ]] || echo "  ${holders#, }"
+}
+
+# The question or dialog a pane shows, as `prompt<TAB>text` or `question<TAB>text`.
+read_pane() {
+    awk -v notice='^● (Agent|Background|Monitor|Task) ' '
+        { sub(/[[:space:]]+$/, "") }
+        $0 != "" { line[++n] = $0 }
+        END {
+            # A dialog takes the place of the input box, so the last rule followed by a bare prompt sign means there is none.
+            for (i = n; i > 1; i--) if (line[i] ~ /^(❯|>)/ && line[i] !~ /^(❯|>)[[:space:]]*[0-9]+\. / && line[i - 1] ~ /^──/) { box = i - 1; break }
+            if (!box) {
+                from = n > 25 ? n - 25 : 1
+                for (i = from; i <= n; i++) {
+                    if (line[i] ~ /(Esc to cancel|Enter to (confirm|select))/ || line[i] ~ /^[[:space:]│]*❯[[:space:]]*[0-9]+\. /) dialog = 1
+                    if (line[i] ~ /\?$/) ask = line[i]
+                }
+                if (dialog) { sub(/^[[:space:]│]+/, "", ask); print "prompt\t" (ask == "" ? "a dialog" : ask) }
+                exit
+            }
+            # The last reply starts at the last bullet that is not a notice about background work, and ends at the line
+            # with its time. A line with an ellipsis there is a turn still running.
+            for (i = box - 1; i > 0; i--) if (line[i] ~ /^● / && line[i] !~ notice) { start = i; break }
+            for (i = start + 1; i < box; i++) if (line[i] ~ /^❯ / || line[i] ~ /^[✻✶✳✢✽·*] .*…/) exit
+            for (i = start ? start : 1; i < box; i++) {
+                if (line[i] ~ /^[✻✶✳✢✽] / || (i > start && line[i] ~ notice)) break
+                if (line[i] ~ /\?[)"”*]*$/) found = line[i]
+            }
+            if (found != "") { sub(/^[●[:space:]-]+/, "", found); print "question\t" found }
+        }'
+}
+
+part_leads() {
+    local list pid ticks name cwd status waiting changed tmux agent id label shows idle kind text pane
+    # `awk 1` ends each file with a newline, so that one cut short costs only itself.
+    list=$(awk 1 "$HOME"/.claude/sessions/*.json </dev/null | jq -rR 'fromjson? | objects
+        | [.pid, .procStart, .name // "-", .cwd // "-", .status // "-", .waitingFor // "-",
+           (.statusUpdatedAt // 0) / 1000, .tmux // "-", .agent // "-"] | map(if . == "" then "-" else . end) | @tsv')
+    # The orchestrator's own is always there.
+    [[ -n $list ]] || {
+        echo "no session records" >&2
+        return 1
+    }
+    echo "sessions:"
+    while IFS=$'\t' read -r pid ticks name cwd status waiting changed tmux agent; do
+        [[ $pid =~ ^[0-9]+$ && $(start_ticks "$pid") == "$ticks" && $agent != orchestrator ]] || continue
+        id=$pid.$ticks
+        label="${cwd##*/} (${name:0:40})"
+        idle=$((now - ${changed%.*}))
+        ((idle >= 0)) || idle=0
+        kind='' text=''
+        if [[ $tmux == *.%* ]]; then
+            if pane=$(tmux capture-pane -p -J -t "%${tmux##*.%}" 2>/dev/null); then
+                IFS=$'\t' read -r kind text < <(read_pane <<<"$pane") || true
+            else
+                kind=unread
+            fi
+        fi
+        case $status in
+            idle) shows="idle $(ago "$idle")" ;;
+            shell) shows="only background work $(ago "$idle")" ;;
+            busy) shows="working $(ago "$idle")" ;;
+            waiting) shows="WAITING ($waiting) $(ago "$idle")" ;;
+            *) shows="status $status" ;;
+        esac
+        fact state "$id" running "session started: $label" "session ended: $label"
+        if [[ $status == waiting || $kind == prompt ]]; then
+            [[ $kind == prompt ]] || text=$waiting
+            shows+=", PROMPT: ${text:0:140}"
+            fact alarm "prompt.$id" "$text" "prompt: $label shows: ${text:0:200}"
+        elif [[ $kind == question ]]; then
+            shows+=", ASKS: ${text:0:140}"
+            fact alarm "question.$id" "$text" "question: $label asks: ${text:0:200}"
+        elif [[ $kind == unread ]]; then
+            shows+=", pane can't be read"
+            fact alarm "unread.$id" 1 "session: the pane of $label can't be read"
+        fi
+        if [[ $status == idle ]] && ((idle >= idle_minutes * 60)); then
+            fact alarm "idle.$id" "$changed" "idle: $label for $(ago "$idle")"
+        fi
+        echo "  $label: $shows"
+    done <<<"$list"
+}
+
+# A lock record's command without the lock's options, the dev shell around it and the shell quoting.
+short_command() {
+    local command=$1
+    while [[ $command == --* ]]; do command=${command#* }; done
+    command=${command#nix develop -c }
+    command=${command//\\n/ }
+    command=${command//\\/}
+    printf '%s' "${command:0:80}"
+}
+
+part_locks() {
+    local file f pid what lines=() queued=() builds=0 alone=0 age line key ticks up
+    for file in "$locks"/*.lock.*.holder "$locks"/*.waiter; do
+        { mapfile -t f <"$file"; } 2>/dev/null || continue
+        ((${#f[@]} >= 6)) && [[ $(start_ticks "${f[0]}") == "${f[1]}" ]] || continue
+        age=$((now - $(stat -c %Y "$file" 2>/dev/null || echo "$now")))
+        what=${file##*/}
+        what=${what%%.lock*}
+        what=${what#need-}
+        if [[ $what == machine ]]; then
+            case ${f[5]} in
+                --quiet\ *) what=quiet ;;
+                --load\ *) what=load ;;
+                *) what=build ;;
+            esac
+        fi
+        line="$(printf '%06d' "$age")  $(ago "$age") $what: ${f[2]/worktree agent-/}: $(short_command "${f[5]}")"
+        if [[ $file == *.waiter ]]; then
+            queued+=("$line")
+        else
+            lines+=("$line")
+            case $what in
+                build) builds=$((builds + 1)) ;;
+                quiet | load) alone=$((alone + 1)) ;;
+            esac
+        fi
+    done
+    echo "locks: $builds builds and $alone quiet or load runs hold the machine, ${#queued[@]} waiting"
+    print_oldest "" 8 "${lines[@]}"
+    print_oldest "waiting " 4 "${queued[@]}"
+
+    for file in "$locks"/land.*.run; do
+        { mapfile -t f <"$file"; } 2>/dev/null || continue
+        ((${#f[@]} >= 6)) && [[ $(start_ticks "${f[0]}") == "${f[1]}" ]] || continue
+        age=$((now - $(date -d "${f[4]}" +%s)))
+        echo "  landing $(ago "$age"): ${f[2]}: ${f[7]-} ${f[8]-}"
+        ((age < landing_minutes * 60)) ||
+            fact alarm "land.${f[0]}.${f[1]}" 1 "landing: ${f[2]} ${f[7]-} has run for $(ago "$age")"
+    done
+
+    # Queues that repos make themselves with `flock <file> <command>`: one without a child process is still waiting.
+    # flock on a bare descriptor is a script's own short lock.
+    read -r up _ <"$proc/uptime"
+    up=${up%.*}
+    local -A holds=() waits=() longest=()
+    for file in "$proc"/[0-9]*/comm; do
+        { read -r what <"$file"; } 2>/dev/null || continue
+        [[ $what == flock ]] || continue
+        pid=${file%/comm}
+        pid=${pid##*/}
+        { mapfile -d '' -t f <"$proc/$pid/cmdline"; } 2>/dev/null || continue
+        what=''
+        for line in "${f[@]:1}"; do
+            if [[ $line == */* ]]; then
+                what=$line
+                break
+            fi
+        done
+        [[ -n $what ]] || continue
+        ticks=$(start_ticks "$pid") || continue
+        age=$((up - ticks / 100))
+        if [[ -n $(cat "$proc/$pid/task/$pid/children" 2>/dev/null) ]]; then
+            holds[$what]=$age
+        else
+            waits[$what]=$((${waits[$what]:-0} + 1))
+            ((age <= ${longest[$what]:-0})) || longest[$what]=$age
+        fi
+    done
+    for what in "${!waits[@]}"; do
+        line="flock $what: ${waits[$what]} waiting, the longest $(ago "${longest[$what]:-0}")"
+        [[ -z ${holds[$what]-} ]] || line+=", held by a run started $(ago "${holds[$what]}") ago"
+        echo "  $line"
+        ((${longest[$what]:-0} < queue_minutes * 60)) || fact alarm "flock.$what" 1 "queue: $line"
+    done
+
+    # From the orchestrator's folder, so that its own agents are checked too.
+    [[ ! -d $data ]] || cd "$data"
+    if ! what=$(workflow-checkin 2>/dev/null); then
+        echo "  long waits and hung runs can't be read (workflow-checkin failed)"
+        fact alarm checkin failed "locks: long waits and hung runs can't be read (workflow-checkin failed)"
+        return 0
+    fi
+    while IFS= read -r line; do
+        case $line in
+            "lock: hung? pid "*)
+                key=${line#lock: hung? pid }
+                key=hung.${key%% *}
+                ;;
+            "lock: waited "*)
+                key=${line#* min for }
+                key=waited.${key%%: *}
+                ;;
+            "agent: "*)
+                [[ $line =~ \((agent-[a-z0-9]+)\)\ ([a-z]+) ]] || continue
+                key=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}
+                ;;
+            *) continue ;;
+        esac
+        echo "  ${line:0:300}"
+        fact alarm "$key" 1 "${line:0:300}"
+    done <<<"$what"
+}
+
+print_oldest() { # <prefix> <how many> <lines starting with their age in seconds>
+    local prefix=$1 most=$2 sorted
+    shift 2
+    (($# > 0)) || return 0
+    mapfile -t sorted < <(printf '%s\n' "$@" | sort -r)
+    printf "  $prefix%s\n" "${sorted[@]:0:most}" | sed -E 's/[0-9]{6}  //'
+    (($# <= most)) || echo "  $prefix$(($# - most)) more"
+}
+
+part_machine() {
+    local cores one five fifteen cpu10 cpu300 available free before
+    cores=$(nproc)
+    read -r one five fifteen _ <"$proc/loadavg"
+    read -r cpu10 cpu300 < <(sed -nE 's/^some avg10=([0-9]+).* avg300=([0-9]+).*/\1 \2/p' "$proc/pressure/cpu")
+    available=$(awk '$1 == "MemAvailable:" { print int($2 / 1048576) }' "$proc/meminfo")
+    # The disk of the repos; /home, / and /nix can be one.
+    free=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc '0-9')
+    [[ -n $cpu300 && -n $available && -n $free ]]
+    echo "machine: load $one $five $fifteen on $cores cores, CPU pressure $cpu10% now, $cpu300% over 5 min, $available GB memory available, $free GB disk free"
+    crossing load "${five%.*}" $((cores * 6)) $((cores * 4)) "load: $five over 5 min"
+    crossing pressure "$cpu300" 80 60 "load: CPU pressure $cpu300% over 5 min"
+    crossing memory "$available" 8 12 "memory: $available GB available"
+    crossing disk "$free" 150 180 "disk: $free GB free"
+    crossing disk-low "$free" 75 90 "disk: $free GB free"
+    before=$(seen_value disk-free)
+    fact record disk-free "$free"
+    if [[ -n $before ]] && ((before - free >= disk_fall_gb)); then
+        fact alarm disk-fall "$now" "disk: $free GB free, $((before - free)) less than at the last look"
+    fi
+}
+
+part_landings() {
+    local list repo state_word lines subjects count any=''
+    list=$(workflow-projects)
+    echo "landings since $(date -d "@$since" +%H:%M):"
+    while read -r state_word repo _; do
+        [[ $state_word != gone && -n $repo ]] || continue
+        if ! lines=$(git -C "$repo" log -g --since="$(date -d "@$since" '+%F %T')" --date=format:%H:%M \
+            --format='%gd %h %<(70,trunc)%s' main -- 2>/dev/null); then
+            echo "  ${repo##*/}: main can't be read"
+            continue
+        fi
+        [[ -n $lines ]] || continue
+        any=1
+        count=$(wc -l <<<"$lines")
+        subjects=$(head -2 <<<"$lines" | sed -E 's/^main@\{([^}]*)\}/\1/; s/ +$//' | paste -sd ';' | sed 's/;/; /g')
+        echo "  ${repo##*/} $count: $subjects"
+    done <<<"$list"
+    [[ -n $any ]] || echo "  none"
+}
+
+part_services() {
+    local scope active args
+    for scope in system user; do
+        args=()
+        [[ $scope == system ]] || args=(--user)
+        active=$(systemctl "${args[@]}" is-active syncthing 2>/dev/null) || true
+        [[ -n $active ]] || active="can't be read"
+        echo "syncthing ($scope): $active"
+        fact state "syncthing.$scope" "$active" "syncthing: the $scope service is now $active"
+    done
+}
+
+part_notes() {
+    local ahead remote line oldest uncommitted
+    ahead=$(git -C "$notes" rev-list --count origin/main..main)
+    uncommitted=$(git --no-optional-locks -C "$notes" status --porcelain | wc -l)
+    line="notes: $ahead commits not pushed, $uncommitted files uncommitted"
+    if ((ahead > 0)); then
+        # In two steps: with `head`, a long list would end git by SIGPIPE.
+        oldest=$(git -C "$notes" log --reverse --format='%ct %H' origin/main..main)
+        oldest=${oldest%%$'\n'*}
+        line+=", the oldest $(ago $((now - ${oldest% *})))"
+        ((now - ${oldest% *} < unpushed_minutes * 60)) ||
+            fact alarm unpushed "${oldest#* }" "notes: $ahead commits not pushed, the oldest $(ago $((now - ${oldest% *}))) old; run workflow-notes sync"
+    fi
+    if ! remote=$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=5" \
+        timeout 8 git -C "$notes" ls-remote origin refs/heads/main 2>/dev/null); then
+        line+=", the remote can't be reached"
+        fact alarm remote unreachable "notes: the remote can't be reached"
+    elif remote=${remote%%$'\t'*} && [[ -n $remote ]] && ! git -C "$notes" merge-base --is-ancestor "$remote" main 2>/dev/null; then
+        line+=", the remote has commits that aren't here"
+        fact alarm incoming "$remote" "notes: the remote has commits that aren't here; run workflow-notes sync"
+    fi
+    echo "$line"
+}
+
+part_usage() {
+    local file=${XDG_STATE_HOME:-$HOME/.local/state}/claude-usage/state.json fetched kind label percent pace resets group band
+    local shown=()
+    fetched=$(jq -r '.snapshot.fetched_at | sub("\\.[0-9]+"; "") | fromdateiso8601' "$file")
+    while IFS=$'\t' read -r kind group label percent pace resets; do
+        shown+=("$label $percent%$([[ $pace == - ]] || echo ", $pace% an hour")")
+        [[ $group == weekly ]] || continue
+        band=0
+        for limit in 85 95 100; do ((percent < limit)) || band=$limit; done
+        fact state "$kind" "$band" "usage: $label at $percent%"
+        [[ $resets == - ]] || fact state "$kind.resets" "$resets" "usage: $label has a new reset time, now at $percent%"
+    done < <(jq -r '.forecasts as $f | .snapshot.limits[]
+        | (if .model then "\(.kind):\(.model)" else .kind end) as $key
+        | [$key, .group // "-", .label, (.percent | floor), ($f[$key].pace_per_hour? // null | if . then . * 10 | round / 10 else "-" end),
+           (.resets_at // null | if . then sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601 / 3600 | round else "-" end)] | @tsv' "$file")
+    ((${#shown[@]} > 0))
+    printf -v line '%s; ' "${shown[@]}"
+    line="usage: ${line%; }"
+    if ((now - fetched >= 1800)); then
+        line+=" (read $(ago $((now - fetched))) ago)"
+        fact alarm stale 1 "usage: the daemon's last reading is $(ago $((now - fetched))) old"
+    fi
+    echo "$line"
+}
+
+parts=(machine slots leads locks landings notes services usage)
+
+# How a part is run: this script again, so that `timeout` can end it with everything it started.
+if [[ ${1-} == --part ]]; then
+    part=$2 facts=$3 since=$4
+    shopt -s inherit_errexit nullglob
+    "part_$part"
+    exit
+fi
+
+mode=all since=''
+while (($# > 0)); do
+    case $1 in
+        --new | --seen)
+            [[ $mode == all ]] || bad_usage "--new and --seen are given once, and not together"
+            mode=${1#--}
+            ;;
+        --since)
+            [[ ${2-} =~ ^([01]?[0-9]|2[0-3]):[0-5][0-9]$ ]] || bad_usage "--since takes a time, HH:MM"
+            since=$(date -d "$(date -d "@$now" +%F) $2" +%s)
+            # A time later than now is yesterday's.
+            ((since <= now)) || since=$((since - 86400))
+            shift
+            ;;
+        --help | -h)
+            usage
+            exit 0
+            ;;
+        *) bad_usage "unknown argument $1" ;;
+    esac
+    shift
+done
+[[ $mode != new || -z $since ]] || bad_usage "--new takes no --since"
+
+looked=''
+if [[ -f $state/looked ]]; then looked=$(<"$state/looked"); fi
+[[ $looked =~ ^[0-9]+$ ]] || looked=''
+since=${since:-${looked:-$((now - 3600))}}
+# Landings aren't news, so --new has no use for them.
+if [[ $mode == new ]]; then parts=(machine slots leads locks notes services usage); fi
+
+work=$(mktemp -d)
+trap 'rm -rf -- "${work:?}"' EXIT
+declare -A pid_of=() failed=()
+for part in "${parts[@]}"; do
+    : >"$work/$part.facts"
+    timeout -k 1 "$part_seconds" "$BASH" "${BASH_SOURCE[0]}" --part "$part" "$work/$part.facts" "$since" \
+        >"$work/$part.view" 2>"$work/$part.err" </dev/null &
+    pid_of[$part]=$!
+done
+for part in "${parts[@]}"; do
+    wait "${pid_of[$part]}" || failed[$part]=1
+done
+
+news=()
+if [[ -z $looked ]]; then
+    news+=("no last look is recorded, so everything counts as new")
+else
+    ((now - looked < longest_silence * 60)) || news+=("the last look was $(ago $((now - looked))) ago")
+    for part in "${parts[@]}"; do
+        if [[ -n ${failed[$part]-} ]]; then
+            [[ -e $state/$part.failed ]] || news+=("$part: can't be read")
+            continue
+        fi
+        # A part that couldn't be read at the last look and has no older record.
+        [[ -e $state/$part ]] || : >"$work/none"
+        seen=$state/$part
+        [[ -e $seen ]] || seen=$work/none
+        mapfile -t -O "${#news[@]}" news < <(awk -F'\t' '
+            FILENAME == ARGV[1] { type[$2] = $1; was[$2] = $3; gone[$2] = $5; order[++n] = $2; next }
+            { here[$2] = 1 }
+            $1 != "record" && !($2 in was && was[$2] == $3) { print $4 }
+            END { for (i = 1; i <= n; i++) if (type[order[i]] == "state" && !(order[i] in here) && gone[order[i]] != "-") print gone[order[i]] }
+        ' "$seen" "$work/$part.facts")
+    done
+fi
+
+if [[ $mode == new ]]; then
+    ((${#news[@]} == 0)) || printf '%s\n' "${news[@]}"
+    exit 0
+fi
+if [[ $mode == seen ]]; then
+    if ((${#news[@]} > 0)); then
+        echo "new${looked:+ since $(date -d "@$looked" +%H:%M)}:"
+        printf '  %s\n' "${news[@]}"
+    else
+        echo "nothing new since $(date -d "@$looked" +%H:%M)"
+    fi
+    echo
+fi
+for part in "${parts[@]}"; do
+    cat -- "$work/$part.view"
+    [[ -z ${failed[$part]-} ]] || echo "$part: can't be read: $(tail -n 1 "$work/$part.err" | cut -c1-160)"
+done
+if [[ $mode == seen ]]; then
+    mkdir -p "$state"
+    for part in "${parts[@]}"; do
+        if [[ -n ${failed[$part]-} ]]; then
+            : >"$state/$part.failed"
+        else
+            rm -f -- "$state/$part.failed"
+            cp -- "$work/$part.facts" "$state/.$part.$$"
+            mv -f -- "$state/.$part.$$" "$state/$part"
+        fi
+    done
+    echo "$now" >"$state/looked"
+fi

@@ -1,6 +1,6 @@
 # The lead-and-workers workflow's shared commands: `workflow-checkin`, `workflow-watch`, `workflow-lock`, `workflow-land`,
 # `workflow-tmux`, `workflow-bash-hook`, `workflow-refuse-prompts`, `workflow-hook-stats`, `workflow-slots`,
-# `workflow-projects`, `workflow-notes` and `workflow-lead`.
+# `workflow-projects`, `workflow-notes`, `workflow-lead` and `workflow-overview`.
 {
   lib,
   stdenv,
@@ -66,18 +66,19 @@ let
     ''
     + builtins.readFile ../workflow/tools/notes.sh;
   };
+  workflowCheckin = writeShellApplication {
+    name = "workflow-checkin";
+    runtimeInputs = inputs ++ [
+      workflowSlots
+      workflowNotes
+    ];
+    text = builtins.readFile ../workflow/tools/checkin.sh;
+  };
 in
 symlinkJoin {
   name = "claude-workflow";
   paths = [
-    (writeShellApplication {
-      name = "workflow-checkin";
-      runtimeInputs = inputs ++ [
-        workflowSlots
-        workflowNotes
-      ];
-      text = builtins.readFile ../workflow/tools/checkin.sh;
-    })
+    workflowCheckin
     (writeShellApplication {
       name = "workflow-watch";
       runtimeInputs = inputs;
@@ -114,6 +115,16 @@ symlinkJoin {
       ];
       text = builtins.readFile ../workflow/tools/lead.sh;
     })
+    # `systemctl` and `ssh` come from the caller's PATH.
+    (writeShellApplication {
+      name = "workflow-overview";
+      runtimeInputs = inputs ++ [
+        workflowCheckin
+        workflowProjects
+        workflowSlots
+      ];
+      text = builtins.readFile ../workflow/tools/overview.sh;
+    })
   ];
   # `--load` isn't checked here: the sandbox has no systemd.
   postBuild = lib.optionalString stdenv.hostPlatform.isLinux ''
@@ -129,5 +140,6 @@ symlinkJoin {
     ${lib.getExe bash} ${../workflow/tools/projects-test.sh} $out/bin/workflow-projects
     ${lib.getExe bash} ${../workflow/tools/notes-test.sh} $out/bin/workflow-notes ${../workflow}/tools/notes.sh
     ${lib.getExe bash} ${../workflow/tools/lead-test.sh} $out/bin/workflow-lead
+    ${lib.getExe bash} ${../workflow/tools/overview-test.sh} $out/bin/workflow-overview
   '';
 }

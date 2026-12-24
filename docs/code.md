@@ -101,7 +101,7 @@
   orchestrator's role, and a changed `cwd` sends a new hello at the turn's end (`checkPlace`).
   Mod 0.21.0: refuses a main conversation's agent with `isolation: "worktree"` while the shell is in another repo than
   the session's (`vcs.isolate`, `foreignCopy`), where its copy would be made; whatever it can't tell, it lets through.
-  Mod 0.22.0: drops the check-in timer's prompt (`CHECKIN_PROMPT`, `prompt.submit`, `idleCheckin`) when
+  Mod 0.22.0: drops the check-in timer's prompt (`CHECKINS`, `prompt.submit`, `idleCheckin`) when
   `workflow-checkin` prints nothing, or while the usage limit that ended the last turn hasn't reset (read from the
   transcript's last reply, `lastReply`); it lets it through 30 minutes after the last turn and on any doubt.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`: the `compact` tool, the `context` tool (the caller's tokens, window and compaction point; a subagent's from `$.agent.list()`, its point worked out by `agentWindow` from the windows set at the session's start, kept in `$.state`), the `rename` tool (`/rename` at the turn's end, kept over an interruption), and the main session's nudge to compact past `NUDGE_AT` (150k, then every 50k), appended at `turn.complete`. A hooks module must not pass `$` to a nested function or call `$.env.get` with a non-literal name, or Claude Code silently skips it.
@@ -766,7 +766,8 @@
 - `workflow/`, linked as `~/.claude/workflow`: `RULES.md` (the shared rules every adopting repo's `AGENTS.md`
   imports), `LEAD.md` (the lead's shared notes), and templates for a new repo; `workflow/tools/` holds the
   scripts packaged as `workflow-checkin`, `workflow-watch`, `workflow-lock`, `workflow-land`, `workflow-tmux`,
-  `workflow-bash-hook`, `workflow-refuse-prompts`, `workflow-hook-stats`, `workflow-slots` and `workflow-projects`
+  `workflow-bash-hook`, `workflow-refuse-prompts`, `workflow-hook-stats`, `workflow-slots`, `workflow-projects`,
+  `workflow-notes`, `workflow-lead` and `workflow-overview`
   (`nix/claude-workflow.nix`, enabled by `programs.claude-workflow` in `nix/home-manager-workflow.nix`).
   `workflow-lock` (`lock.sh`) keeps its locks and holder files in `$XDG_RUNTIME_DIR/workflow-locks/` and takes resource names from `workflow/resources.toml`;
   it stops a run and its child processes at a time limit (20 min for `--build`, 60 otherwise, `--limit` to change);
@@ -796,6 +797,9 @@
   `workflow-slots` (`slots.sh`, checked by `slots-test.sh`) counts the worker slots leads share across repos (cap 8).
   `workflow-projects` (`projects.sh`, checked by `projects-test.sh`) lists the repos using the workflow and whether
   the orchestrator's note on each (in `~/.claude/orchestrator/`) is older than its `STATUS.md`.
+  `workflow-overview` (`overview.sh`, checked by `overview-test.sh`) is what the orchestrator reads at a check-in. Each part
+  runs as its own process under a time limit and writes facts (`fact`), which `--new` and `--seen` compare with those of the
+  last `--seen`, kept in `$XDG_RUNTIME_DIR/workflow-overview/`; `--help` lists what counts as new.
 - `scripts/check`: what `workflow-land` runs here: the lint and the tests, and the nix builds and flake checks, each
   only when a file it depends on has changed.
 - `claude-config/settings.json`: the global Claude Code settings, linked from `~/.claude/settings.json`.
