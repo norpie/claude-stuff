@@ -790,6 +790,10 @@ pub fn needs_you(w: Waiting) -> Vec<NeedLine> {
     lines
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// The session list and what stands over it.
 #[derive(Clone)]
 pub struct Side {
@@ -881,7 +885,7 @@ impl Side {
     }
 
     fn provisional(&self) -> std::sync::MutexGuard<'_, Option<EntryKey>> {
-        self.provisional.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.provisional)
     }
 
     fn activate(&self, entries: &[Entry], at: usize) {
@@ -947,45 +951,46 @@ impl Side {
         // The list's selection is an index; the app keeps it on an entry's key, so one added above
         // it doesn't move it onto another row, and a session opened from elsewhere is selected.
         let selected_key = state(None::<EntryKey>);
+        // The keys of the list the index was last placed in. A hub's thread can change `list`
+        // between two reads of it, and the index would then name another row.
+        let placed = Arc::new(Mutex::new(Vec::<EntryKey>::new()));
+        let keys_of = |l: &Vec<Entry>| l.iter().map(Entry::key).collect::<Vec<_>>();
+        let keys = Arc::clone(&placed);
         effect(move || {
             let at = sel.get();
-            let key = untracked(|| list.with(|l| l.get(at).map(Entry::key)));
+            let key = lock(&keys).get(at).cloned();
             if key.is_some() && key != untracked(|| selected_key.get()) {
                 selected_key.set(key);
             }
         });
         let side = self.clone();
+        let keys = Arc::clone(&placed);
         effect(move || {
             let key = untracked(|| selected_key.get());
             let unchosen = key.is_none() || key == *side.provisional();
-            let found = list.with(|l| {
-                key.as_ref()
-                    .filter(|_| !unchosen)
-                    .and_then(|k| l.iter().position(|e| e.key() == *k))
-            });
-            let n = count.get();
             let cur = untracked(|| sel.get());
-            // The first selection is the first session, so Enter opens something.
-            let first = || {
-                list.with(|l| l.iter().position(|e| matches!(e, Entry::Session { .. })))
-                    .unwrap_or(0)
-            };
-            let at = found.unwrap_or_else(|| {
-                if unchosen {
-                    first()
+            let (at, now, of_orchestrator, all) = list.with(|l| {
+                let all = keys_of(l);
+                let at = if unchosen {
+                    // The first selection is the first session, so Enter opens something.
+                    l.iter()
+                        .position(|e| matches!(e, Entry::Session { .. }))
+                        .unwrap_or(0)
                 } else {
-                    cur.min(n.saturating_sub(1))
-                }
+                    all.iter()
+                        .position(|k| Some(k) == key.as_ref())
+                        .unwrap_or(cur.min(l.len().saturating_sub(1)))
+                };
+                let of_orchestrator = l.get(at).is_some_and(Entry::of_orchestrator);
+                (at, all.get(at).cloned(), of_orchestrator, all)
             });
-            if at != cur {
-                sel.set(at);
-            }
-            let now = list.with(|l| l.get(at).map(Entry::key));
-            *side.provisional() = now
-                .clone()
-                .filter(|_| unchosen && list.with(|l| l[at].of_orchestrator()));
+            *lock(&keys) = all;
+            *side.provisional() = now.clone().filter(|_| unchosen && of_orchestrator);
             if now.is_some() && now != key {
                 selected_key.set(now);
+            }
+            if at != cur {
+                sel.set(at);
             }
         });
         let open = self.session.open;
@@ -999,10 +1004,11 @@ impl Side {
                     list.with(|l| {
                         l.iter()
                             .position(|e| e.shows(&hub_id, &session_id))
-                            .map(|at| (at, l[at].key()))
+                            .map(|at| (at, l[at].key(), keys_of(l)))
                     })
                 });
-                if let Some((at, key)) = found {
+                if let Some((at, key, all)) = found {
+                    *lock(&placed) = all;
                     *side.provisional() = None;
                     selected_key.set(Some(key));
                     sel.set(at);
@@ -1428,6 +1434,11 @@ fn row_box() -> Style {
 
 #[cfg(test)]
 mod tests {
+    use claude_hub::client::Update;
+    use claude_hub::protocol::{HubInfo, ServerMsg, SessionInfo, SessionState};
+    use tuidom_ui::testing::Harness;
+    use tuidom_ui::use_document;
+
     use super::*;
 
     #[test]
@@ -1998,6 +2009,137 @@ mod tests {
         assert_eq!(name.chars().count(), 20, "{name}");
         assert_eq!(name_room(1), 19);
         assert_eq!(name_room(2), 18);
+    }
+
+    fn session(id: &str, last_hello_ms: u64) -> SessionState {
+        SessionState {
+            info: SessionInfo {
+                backend: "claude".into(),
+                capabilities: Default::default(),
+                limits: Vec::new(),
+                role: None,
+                session_id: id.into(),
+                machine: "jupiter".into(),
+                cwd: format!("/r/{id}"),
+                repo_root: Some(format!("/r/{id}")),
+                repo_remote: None,
+                branch: Some("main".into()),
+                tmux_pane: None,
+                tmux: None,
+                name: None,
+                model: None,
+                agent_type: None,
+                first_seen_ms: 1,
+                last_hello_ms,
+                hellos: 1,
+                connected: true,
+                busy: false,
+                ended: None,
+                context: None,
+                cleared_from: None,
+                effort: None,
+                controls: None,
+                spend: None,
+                active_ms: None,
+                tasks: Vec::new(),
+                crons: Vec::new(),
+            },
+            agents: Vec::new(),
+            rows: Vec::new(),
+            questions: Vec::new(),
+            notifications: Vec::new(),
+        }
+    }
+
+    fn list_sessions(board: &SharedBoard, sessions: Vec<SessionState>) {
+        let snapshot = Update::Message(ServerMsg::Snapshot {
+            hub: HubInfo {
+                machine: "jupiter".into(),
+                hub_id: "h".into(),
+                run_id: "r".into(),
+                started_ms: 0,
+                version: "0".into(),
+                features: Vec::new(),
+            },
+            seq: 1,
+            sessions,
+            notifications: Vec::new(),
+        });
+        let connected = Update::Connected {
+            address: "a:1".into(),
+        };
+        board.change(|b| {
+            b.apply("h", &connected, 0);
+            b.apply("h", &snapshot, 0);
+        });
+    }
+
+    /// The column in a harness of its own, which lists `sessions` as soon as its selection moves to
+    /// `at`. Effects run in the order they were made, so this one, made first, writes to the board
+    /// after the column has placed its selection and before it reads it back, as a hub's thread can.
+    fn mount(
+        at: usize,
+        sessions: impl Fn() -> Vec<SessionState> + Send + Sync + 'static,
+    ) -> (Harness, Side) {
+        let listed = Arc::new(sessions);
+        let made = Arc::new(Mutex::new(None));
+        let out = Arc::clone(&made);
+        let mut h = Harness::new(60, 20, move || {
+            let sessions = SharedSessions::new(state(0u64));
+            let board = SharedBoard::new(state(0u64));
+            let tz = Arc::new(TimeZone::UTC);
+            let links = hubs::Links::new(Vec::new());
+            let session = Session::new(
+                sessions.clone(),
+                board.clone(),
+                links,
+                Arc::clone(&tz),
+                use_document(),
+            );
+            let questions = derived(|| 0usize);
+            let side = Side::new(sessions, board, session, tz, questions, state(0u64));
+            let (board, selected) = (side.board.clone(), side.selected);
+            let listed = Arc::clone(&listed);
+            effect(move || {
+                if selected.get() == at {
+                    list_sessions(&board, listed());
+                }
+            });
+            let view = side.view();
+            *out.lock().unwrap() = Some(side);
+            view
+        });
+        h.screen();
+        let side = made.lock().unwrap().clone().unwrap();
+        (h, side)
+    }
+
+    fn selected_key(side: &Side) -> Option<EntryKey> {
+        untracked(|| side.entries().get(side.selected.get()).map(Entry::key))
+    }
+
+    #[tokio::test]
+    async fn sessions_that_come_while_the_empty_list_is_placed_get_the_first_one_selected() {
+        let (mut h, side) = mount(0, || vec![session("alpha", 1)]);
+        let screen = h.screen();
+        assert_eq!(
+            selected_key(&side),
+            Some(EntryKey::Session("h".into(), "alpha".into())),
+            "{screen}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_listed_above_while_the_first_is_placed_leaves_the_selection() {
+        let (mut h, side) = mount(1, || vec![session("alpha", 1), session("beta", 2)]);
+        list_sessions(&side.board, vec![session("alpha", 1)]);
+        let screen = h.screen();
+        assert!(screen.contains("beta"), "{screen}");
+        assert_eq!(
+            selected_key(&side),
+            Some(EntryKey::Session("h".into(), "alpha".into())),
+            "{screen}"
+        );
     }
 
     fn tags(machines: &[&str]) -> Vec<(String, String, &'static str)> {
