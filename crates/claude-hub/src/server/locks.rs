@@ -97,6 +97,12 @@ enum Kind {
     Ticket,
 }
 
+/// `lock.sh`'s figures: the builds that start freely, how long a batch of runs that take the machine
+/// alone goes on, and how long after one the next is due. Times are centiseconds of uptime.
+const FREE_BUILDS: usize = 4;
+const BATCH_LENGTH: u64 = 600 * 100;
+const BATCH_EVERY: u64 = 1200 * 100;
+
 /// What a ticket's file name and lines say about its place in the queue.
 struct Ticket {
     /// The 13 digits of the name: the class (`0` for `--first`), then the sequence number.
@@ -104,6 +110,14 @@ struct Ticket {
     first: bool,
     /// `build`, `alone` or `need`.
     kind: String,
+    /// Written by a `lock.sh` that batches and paces, which marks its tickets with a 9th line.
+    new: bool,
+}
+
+impl Ticket {
+    fn is_build(&self) -> bool {
+        self.kind == "build"
+    }
 }
 
 struct Record {
@@ -214,6 +228,7 @@ fn read_record(path: &Path, name: &str) -> Option<Record> {
         first: key.starts_with('0'),
         key,
         kind: lines.get(7).map_or("", |l| l.trim()).to_string(),
+        new: lines.get(8).is_some_and(|l| !l.trim().is_empty()),
     });
     if lines.len() < if ticket.is_some() { 8 } else { 6 } {
         return None;
@@ -350,6 +365,7 @@ pub fn load(dir: &Path, machine: &str, sessions_dir: Option<&Path>, known: &Know
     let mut waiting: HashMap<String, Waiting> = HashMap::new();
     let mut ticketed: HashMap<String, Vec<(Ticket, LockRun)>> = HashMap::new();
     let mut landings = Vec::new();
+    let mut gate: HashSet<u32> = HashSet::new();
     for record in records {
         let Record {
             resource,
@@ -377,6 +393,10 @@ pub fn load(dir: &Path, machine: &str, sessions_dir: Option<&Path>, known: &Know
             }),
             (Kind::Holder, Some(r)) => holding.entry(r).or_default().push(run),
             (kind, Some(r)) => {
+                // Noted here since a `.waiter` of the same pid replaces the gate's record below.
+                if kind == Kind::GateWaiter && r == "machine" {
+                    gate.insert(run.pid);
+                }
                 let waiters = waiting.entry(r).or_default();
                 // A `.waiter` wins over a gate's record of the same pid.
                 if kind == Kind::Waiter || !waiters.contains_key(&run.pid) {
@@ -409,7 +429,14 @@ pub fn load(dir: &Path, machine: &str, sessions_dir: Option<&Path>, known: &Know
                 .collect();
             holders.sort_by_key(|r| (r.since_ms, r.pid));
             legacy.sort_by_key(|r| (r.since_ms, r.pid));
-            let mut waiters = place_queue(queue);
+            let mut waiters = if name == "machine" {
+                let builds = holders
+                    .iter()
+                    .filter(|h| h.mode.as_deref() == Some("build"));
+                machine_order(queue, &gate, alone_turn(dir), builds.count())
+            } else {
+                ticket_order(queue)
+            };
             waiters.extend(legacy);
             LockResource {
                 name,
@@ -426,22 +453,115 @@ pub fn load(dir: &Path, machine: &str, sessions_dir: Option<&Path>, known: &Know
     }
 }
 
-/// Gives a queue in order its places: 1-based, except that two or more `build` tickets in a row
-/// share the place of the first, since the script lets them start together.
-fn place_queue(queue: Vec<(Ticket, LockRun)>) -> Vec<LockRun> {
-    let builds: Vec<bool> = queue.iter().map(|(t, _)| t.kind == "build").collect();
-    let mut out = Vec::with_capacity(queue.len());
-    let mut group = 0..0;
-    for (i, (ticket, mut run)) in queue.into_iter().enumerate() {
-        if builds[i] && !group.contains(&i) {
-            let len = builds[i..].iter().take_while(|b| **b).count();
-            group = i..i + len;
+/// Gives a resource's queue its places, in ticket order.
+fn ticket_order(queue: Vec<(Ticket, LockRun)>) -> Vec<LockRun> {
+    (1..)
+        .zip(queue)
+        .map(|(place, (ticket, mut run))| {
+            run.place = Some(place);
+            run.first = ticket.first;
+            run
+        })
+        .collect()
+}
+
+/// The time since boot in centiseconds, as `lock.sh` counts it.
+fn uptime() -> u64 {
+    std::fs::read_to_string("/proc/uptime")
+        .ok()
+        .and_then(|t| t.split_whitespace().next()?.replace('.', "").parse().ok())
+        .unwrap_or(0)
+}
+
+/// The four numbers of a `machine.state` line that `lock.sh` would accept.
+fn parse_state(line: &str, now: u64) -> Option<[u64; 4]> {
+    let number = |word: &str| {
+        let valid = word.len() <= 15
+            && word.bytes().all(|b| b.is_ascii_digit())
+            && (word == "0" || !word.starts_with('0'));
+        valid.then(|| word.parse::<u64>().ok()).flatten()
+    };
+    let words = line.trim_matches([' ', '\t']).split(' ');
+    let numbers: Vec<u64> = words.map(number).collect::<Option<_>>()?;
+    let state: [u64; 4] = numbers.try_into().ok()?;
+    let [batch_start, last_end, _, last_build] = state;
+    (batch_start.max(last_end).max(last_build) <= now).then_some(state)
+}
+
+/// Whether a run that takes the machine alone goes before the waiting builds: a batch of such runs
+/// is going on, or the next one is due.
+fn alone_turn(dir: &Path) -> bool {
+    let text = std::fs::read_to_string(dir.join("machine.state")).unwrap_or_default();
+    let now = uptime();
+    let line = text.lines().next().unwrap_or_default();
+    let [batch_start, last_end, alone_pid, _] = parse_state(line, now).unwrap_or_default();
+    let open = batch_start > 0 && now.saturating_sub(batch_start) < BATCH_LENGTH;
+    // While one holds the machine, its end sets `last_end` anew.
+    let due = alone_pid == 0 && (last_end == 0 || now.saturating_sub(last_end) >= BATCH_EVERY);
+    open || due
+}
+
+/// Which of the machine's waiting tickets, in ticket order, starts next.
+fn next_start(
+    left: &[(Ticket, LockRun)],
+    gate: &HashSet<u32>,
+    alone_first: bool,
+    free: usize,
+) -> usize {
+    // Its holder waits for the running builds to end, and nobody else starts meanwhile.
+    if let Some(at) = left.iter().position(|(_, run)| gate.contains(&run.pid)) {
+        return at;
+    }
+    if left.first().is_some_and(|(t, _)| !t.new && !t.is_build()) {
+        return 0;
+    }
+    let alone = left.iter().position(|(t, _)| t.new && t.kind == "alone");
+    if let Some(at) = alone.filter(|_| alone_first) {
+        return at;
+    }
+    // An old build passes nothing but builds, and doesn't pace.
+    let leading = left.iter().take_while(|(t, _)| t.is_build()).count();
+    let unpaced = (free == 0)
+        .then(|| left[..leading].iter().position(|(t, _)| !t.new))
+        .flatten();
+    let build = || {
+        left.iter()
+            .enumerate()
+            .position(|(i, (t, _))| t.is_build() && (t.new || i < leading))
+    };
+    unpaced.or_else(build).or(alone).unwrap_or(0)
+}
+
+/// Puts the machine's queue in the order it starts in. Places are 1-based, except that builds that
+/// start freely one after another share the place of the first.
+fn machine_order(
+    mut left: Vec<(Ticket, LockRun)>,
+    gate: &HashSet<u32>,
+    mut alone_first: bool,
+    running_builds: usize,
+) -> Vec<LockRun> {
+    let mut free = FREE_BUILDS.saturating_sub(running_builds);
+    let mut out: Vec<LockRun> = Vec::with_capacity(left.len());
+    let mut last_freely = false;
+    while !left.is_empty() {
+        let at = next_start(&left, gate, alone_first, free);
+        let (ticket, mut run) = left.remove(at);
+        let freely = ticket.is_build() && (free > 0 || !ticket.new);
+        if ticket.is_build() {
+            free = free.saturating_sub(1);
+        } else {
+            free = FREE_BUILDS;
+            // It opens a batch, unless it only held the gate.
+            alone_first |= ticket.new && !gate.contains(&run.pid);
         }
-        let grouped = builds[i] && group.len() > 1;
-        let start = if grouped { group.start } else { i };
-        run.place = Some(start as u32 + 1);
+        run.place = Some(out.len() as u32 + 1);
         run.first = ticket.first;
-        run.together = grouped;
+        if let Some(last) = out.last_mut().filter(|_| freely && last_freely) {
+            last.together = true;
+            run.together = true;
+            run.place = last.place;
+        }
+        last_freely = freely;
         out.push(run);
     }
     out
@@ -756,6 +876,7 @@ mod tests {
         assert!(gone.resources[0].holders.is_empty() && gone.landings.is_empty());
     }
 
+    /// A ticket of the old version, 8 lines.
     fn ticket(dir: &Path, base: &str, class: u8, seq: u32, pid: u32, kind: &str, time: &str) {
         let ticks = start_ticks(pid).unwrap();
         let pid = pid.to_string();
@@ -918,6 +1039,177 @@ mod tests {
         assert_eq!(places(w), [Some(1), Some(2), Some(2)]);
         let together: Vec<bool> = w.iter().map(|r| r.together).collect();
         assert_eq!(together, [false, true, true]);
+    }
+
+    /// A machine ticket of this version, with its 9th line.
+    fn new_ticket(dir: &Path, seq: u32, pid: u32, kind: &str) {
+        ticket(dir, "machine", 1, seq, pid, kind, T);
+        let name = dir.join(format!("machine.1{seq:012}.ticket"));
+        let mut text = std::fs::read_to_string(&name).unwrap();
+        text.push_str("2\n");
+        std::fs::write(name, text).unwrap();
+    }
+
+    /// Writes `machine.state` with each time given as how many seconds ago it was; none is 0.
+    fn state(dir: &Path, batch_start: Option<u64>, last_end: Option<u64>, alone_pid: u32) {
+        let now = uptime();
+        let at = |ago: Option<u64>| ago.map_or(0, |s| now.saturating_sub(s * 100));
+        let line = format!("{} {} {alone_pid} 0", at(batch_start), at(last_end));
+        write(dir, "machine.state", &[&line]);
+    }
+
+    fn running_build(dir: &Path, pid: u32) {
+        let name = format!("machine.lock.{pid}.holder");
+        record(dir, &name, pid, "s", "--build x", None);
+    }
+
+    /// A directory with new tickets of these kinds, in this order, and their pids.
+    fn queue(kids: &mut Children, kinds: &[&str]) -> (tempfile::TempDir, Vec<u32>) {
+        let dir = tempfile::tempdir().unwrap();
+        let pids = (1..)
+            .zip(kinds)
+            .map(|(seq, kind)| {
+                let pid = kids.spawn();
+                new_ticket(dir.path(), seq, pid, kind);
+                pid
+            })
+            .collect();
+        (dir, pids)
+    }
+
+    /// The machine's waiters as (pid, place, together).
+    fn order(dir: &Path) -> Vec<(u32, u32, bool)> {
+        resource(&read(dir), "machine")
+            .waiters
+            .iter()
+            .map(|w| (w.pid, w.place.unwrap(), w.together))
+            .collect()
+    }
+
+    fn started(dir: &Path) -> Vec<u32> {
+        pids(&resource(&read(dir), "machine").waiters)
+    }
+
+    #[test]
+    fn a_deferred_quiet_run_is_listed_after_the_builds() {
+        let mut kids = Children(vec![]);
+        let (dir, p) = queue(&mut kids, &["alone", "build"]);
+        let d = dir.path();
+        state(d, None, Some(60), 0);
+        assert_eq!(order(d), [(p[1], 1, false), (p[0], 2, false)]);
+        running_build(d, kids.spawn());
+        assert_eq!(order(d), [(p[1], 1, false), (p[0], 2, false)]);
+    }
+
+    #[test]
+    fn a_due_quiet_run_is_listed_first() {
+        let mut kids = Children(vec![]);
+        let (dir, p) = queue(&mut kids, &["build", "alone"]);
+        let d = dir.path();
+        assert_eq!(started(d), [p[1], p[0]], "no state");
+        state(d, None, Some(60), 0);
+        assert_eq!(started(d), p, "not due");
+        state(d, None, Some(1260), 0);
+        assert_eq!(started(d), [p[1], p[0]]);
+        let now = uptime();
+        for line in [
+            "garbage".to_string(),
+            format!("0 {now} 0"),
+            format!("0 0{now} 0 0"),
+            format!("0 {} 0 0", now + 100_000),
+        ] {
+            write(d, "machine.state", &[&line]);
+            assert_eq!(started(d), [p[1], p[0]], "{line}");
+        }
+    }
+
+    #[test]
+    fn an_open_batch_lets_quiet_runs_go_before_builds() {
+        let mut kids = Children(vec![]);
+        let (dir, p) = queue(&mut kids, &["build", "alone", "alone"]);
+        let d = dir.path();
+        state(d, Some(60), Some(30), 0);
+        assert_eq!(started(d), [p[1], p[2], p[0]]);
+        state(d, Some(660), Some(30), 0);
+        assert_eq!(started(d), p, "the batch is over");
+    }
+
+    #[test]
+    fn a_quiet_run_holding_the_machine_leaves_none_due() {
+        let mut kids = Children(vec![]);
+        let (dir, p) = queue(&mut kids, &["alone", "build"]);
+        let d = dir.path();
+        let holder = kids.spawn();
+        let name = format!("machine.lock.{holder}.holder");
+        record(d, &name, holder, "s", "--quiet x", None);
+        state(d, None, Some(3000), holder);
+        assert_eq!(started(d), [p[1], p[0]]);
+    }
+
+    #[test]
+    fn the_gates_holder_is_listed_first() {
+        let mut kids = Children(vec![]);
+        let (dir, p) = queue(&mut kids, &["build", "alone"]);
+        let d = dir.path();
+        state(d, None, Some(60), 0);
+        for file in ["gate", "lock"] {
+            let kind = if file == "gate" { "holder" } else { "waiter" };
+            let name = format!("machine.{file}.{}.{kind}", p[1]);
+            record(d, &name, p[1], "s", "--quiet x", Some(T));
+        }
+        assert_eq!(started(d), [p[1], p[0]]);
+    }
+
+    #[test]
+    fn four_builds_start_together_and_further_ones_one_at_a_time() {
+        let mut kids = Children(vec![]);
+        let (dir, p) = queue(&mut kids, &["build"; 7]);
+        let places: Vec<(u32, bool)> = order(dir.path()).iter().map(|w| (w.1, w.2)).collect();
+        let free = [(1, true); 4];
+        let paced = [(5, false), (6, false), (7, false)];
+        assert_eq!(places, [&free[..], &paced[..]].concat());
+        assert_eq!(started(dir.path()), p);
+
+        let (dir, p) = queue(&mut kids, &["build"; 2]);
+        let d = dir.path();
+        for running in 1..=5 {
+            running_build(d, kids.spawn());
+            if running >= 3 {
+                let apart = [(p[0], 1, false), (p[1], 2, false)];
+                assert_eq!(order(d), apart, "{running} running");
+            }
+        }
+    }
+
+    #[test]
+    fn old_tickets_among_new_ones() {
+        let mut kids = Children(vec![]);
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let (quiet, old_build) = (kids.spawn(), kids.spawn());
+        new_ticket(d, 1, quiet, "alone");
+        ticket(d, "machine", 1, 2, old_build, "build", T);
+        state(d, None, Some(60), 0);
+        assert_eq!(started(d), [quiet, old_build], "deferred, yet not passed");
+
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let (quiet, old_quiet, build) = (kids.spawn(), kids.spawn(), kids.spawn());
+        new_ticket(d, 1, quiet, "alone");
+        ticket(d, "machine", 1, 2, old_quiet, "alone", T);
+        new_ticket(d, 3, build, "build");
+        state(d, None, Some(60), 0);
+        assert_eq!(started(d), [build, quiet, old_quiet]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let (build, old_build) = (kids.spawn(), kids.spawn());
+        new_ticket(d, 1, build, "build");
+        ticket(d, "machine", 1, 2, old_build, "build", T);
+        for _ in 0..4 {
+            running_build(d, kids.spawn());
+        }
+        assert_eq!(started(d), [old_build, build], "old copies don't pace");
     }
 
     #[test]
