@@ -10,7 +10,7 @@ stats=$(realpath "$2")
 src=${3:+$(realpath "$3")}
 tmp=$(realpath "$(mktemp -d)")
 export HOME=$tmp/home XDG_STATE_HOME=$tmp/state GIT_CONFIG_NOSYSTEM=1
-unset WORKFLOW_HOOK_MODES WORKFLOW_NOTES_DIR GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_GLOBAL XDG_CONFIG_HOME
+unset WORKFLOW_HOOK_MODES WORKFLOW_NOTES_DIR GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_GLOBAL XDG_CONFIG_HOME CLAUDE_PROJECT_DIR
 mkdir "$HOME" "$XDG_STATE_HOME" "$XDG_STATE_HOME/workflow-hooks"
 log=$XDG_STATE_HOME/workflow-hooks/warnings.jsonl
 
@@ -26,9 +26,12 @@ fail() {
 ok() { echo "ok: $*"; }
 
 # run <command> [cwd]: runs the hook on a command; the output is in $tmp/out, the rules matched in $rules.
+# RUN_AGENT sets the call's agent_id and RUN_BG its run_in_background.
 run() {
     : >"$log" 2>/dev/null || true
-    jq -nc --arg c "$1" --arg d "${2:-$tmp}" '{tool_input: {command: $c}, session_id: "s1", cwd: $d}' |
+    jq -nc --arg c "$1" --arg d "${2:-$tmp}" --arg a "${RUN_AGENT:-}" --arg bg "${RUN_BG:-}" '
+        {tool_input: ({command: $c} + if $bg == "" then {} else {run_in_background: true} end),
+         session_id: "s1", cwd: $d} + if $a == "" then {} else {agent_id: $a} end' |
         hook_run >"$tmp/out"
     rules=''
     [[ ! -s $log ]] || rules=$(jq -r 'select(.rule != "hook-error") | .rule' "$log" | paste -sd' ')
@@ -97,6 +100,70 @@ silent loop-no-limit 'while read -r l; do echo "$l"; done < f' 'while IFS= read 
     'until [ -e f ]; do sleep 1; [ "$i" -gt 5 ] && break; done' 'for i in 1 2 3; do echo "$i"; done' \
     'while [ "$i" -lt 5 ]; do i=$((i + 1)); done'
 none 'ls -la' 'echo hello' 'git status'
+
+# lead-worktree-cd. The folders needn't exist.
+R=$tmp/repo
+W=.claude/worktrees/a
+lasting() { # <cwd> <command...>
+    local d=$1 c
+    shift
+    for c in "$@"; do
+        run "$c" "$d"
+        [[ " $rules " == *" lead-worktree-cd "* ]] || fail "lead-worktree-cd should match in $d: $c (rules: ${rules:-none})"
+    done
+    ok "lead-worktree-cd matches ${#} commands"
+}
+passing() { # <cwd> <command...>
+    local d=$1 c
+    shift
+    for c in "$@"; do
+        run "$c" "$d"
+        [[ " $rules " != *" lead-worktree-cd "* ]] || fail "lead-worktree-cd should not match in $d: $c"
+    done
+    ok "lead-worktree-cd is silent on ${#} commands"
+}
+msg_cd=$'git commit -m "$(cat <<\'EOF\'\nfix: a ) and a \' here\nEOF\n)" -- a && cd '"$W"
+body_cd="cd $W && cat <<'EOF' > f"$'\ncd /tmp\nEOF'
+
+lasting "$R" "cd $W" "cd $R/$W && git commit -m x -- a" "cd \"$W\"" "cd '$W' && ls" "pushd $W" \
+    "cd $W/crates; ls | tail" 'cd .claude && cd worktrees/a' "git worktree add $W && cd $W && ls" \
+    "W=$W; cd \$W" "W=\$PWD/$W && cd \"\$W\" && ls" "{ cd $W; ls; }" "if true; then cd $W; fi" \
+    "cd $W || exit 1" "cd $W && ls || cd /tmp" "(ls); cd $W" "cd $W && ls 2>&1 | tail -3" "$msg_cd" "$body_cd" \
+    "cd -- $W" "builtin cd $W" $'ls &&\ncd '"$W" "case \$x in (a|b) ls ;; *) cd $W ;; esac" \
+    "[[ -d x && (-e y) ]] && cd $W" "for ((i=0; i<2; i++)); do ls; done; cd $W" "a=(1 2); cd $W" \
+    "echo \$((1 << 2)) \$'it\\'s'; cd $W" "f() { ls; }; cd $W" "cd $W &>log" "cd $W # && cd /tmp" "ls | tail -3; cd $W" "ls | cat; cd $W && ls | cat" \
+    "cd $W; (ls) 2>&1 | tail" "cd $W"$'\n(time ls) 2>&1 | tail'
+lasting "$HOME/repo" "cd ~/repo/$W" "cd \$HOME/repo/$W" "cd $W && cd && cd -"
+lasting "$R/.claude/worktrees" 'cd a'
+CLAUDE_PROJECT_DIR=$R lasting "$tmp/elsewhere" "cd $R/$W"
+
+RUN_AGENT=A passing "$R" "cd $W"
+RUN_BG=true passing "$R" "cd $W"
+passing "$R/$W" 'cd ../b' 'cd .' "cd $R/.claude/worktrees/b" 'cd ../../..' 'cd crates'
+CLAUDE_PROJECT_DIR=$R/$W passing "$R" "cd $W"
+passing "$R" "(cd $W && ls)" "( cd $W; ls ) | tail" "sh -c 'cd $W && ls'" "x=\$(cd $W && pwd)" \
+    "x=\`cd $W; pwd\`" "diff <(cd $W; ls) b" "cd $W | cat" "ls | while read -r l; do cd $W; done" \
+    "cd $W && ls &" "{ cd $W; ls; } | tail" "cd $W && git status && cd /tmp" "cd $W && ls; cd -" \
+    "cd $W && git rebase main && cd ../../.." "pushd $W; ls; popd" "echo \"cd $W\"" \
+    "git commit -m 'cd $W' -- a" $'cat <<EOF > f\ncd '"$W"$'\nEOF' "# cd $W" "ls # ; cd $W" "cd \"\$X\"/$W" \
+    "cd \$(cat f)/$W" "for d in $W; do cd \"\$d\"; done" 'cd .claude/worktrees' 'cd src' "git -C $W status" \
+    "cd $tmp/other/$W" "f() { cd $W; }" "function f { cd $W; }" "cd $W && echo \"x" "cd $W; (ls" \
+    "ls || cd $W" "cd $W &"
+
+run "cd $W" "$R"
+[[ $(jq -r '.hookSpecificOutput | [.permissionDecision, .permissionDecisionReason] | join("|")' "$tmp/out") == deny\|'workflow-bash-hook [lead-worktree-cd]: a cd that lasts'*'in parentheses.' ]] ||
+    fail "lead-worktree-cd deny output: $(cat "$tmp/out")"
+[[ $(jq -r '[.rule, .mode] | join(":")' "$log") == lead-worktree-cd:deny ]] || fail "lead-worktree-cd log: $(cat "$log")"
+run "pgrep -f x; cd $W" "$R"
+[[ $(jq -r '[.rule, .mode] | join(":")' "$log" | paste -sd' ') == 'pgrep-f:warn lead-worktree-cd:deny' ]] ||
+    fail "lead-worktree-cd beside a warn rule: $(cat "$log")"
+jq -e '.hookSpecificOutput.permissionDecisionReason | test("pgrep-f") and test("lead-worktree-cd")' "$tmp/out" >/dev/null ||
+    fail "both rules in the denial: $(cat "$tmp/out")"
+printf 'lead-worktree-cd = "warn"\n' >"$tmp/cd.toml"
+WORKFLOW_HOOK_MODES=$tmp/cd.toml run "cd $W" "$R"
+jq -e '.hookSpecificOutput | (has("permissionDecision") | not) and (.additionalContext | test("warning only"))' "$tmp/out" >/dev/null ||
+    fail "lead-worktree-cd warn mode: $(cat "$tmp/out")"
+ok "lead-worktree-cd denies by default and can warn"
 
 # A heredoc inside a quoted command substitution is a message, not code.
 msgcommit=$'git commit -m "$(cat <<\'EOF\'\nfix; pkill -f x\nEOF\n)" -- a'

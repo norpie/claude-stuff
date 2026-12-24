@@ -2,7 +2,8 @@
 # PreToolUse hook on Bash (workflow-bash-hook): warns, or denies, when a command matches a pattern that breaks a
 # workflow rule, and logs each match to $XDG_STATE_HOME/workflow-hooks/warnings.jsonl. Reads the hook's JSON on
 # stdin. A rule's mode (warn or deny) comes from $WORKFLOW_HOOK_MODES, default ~/.claude/workflow/hook-modes.toml,
-# lines of the form `<id> = "deny"`. Every failure path allows the command.
+# lines of the form `<id> = "deny"`. Rules warn by default, except lead-worktree-cd, which denies unless that
+# file says warn. Every failure path allows the command.
 # shellcheck disable=SC2016
 set -eEuo pipefail
 trap 'exit 0' ERR
@@ -28,14 +29,15 @@ fields=()
 mapfile -d '' -t fields < <(printf '%s' "$input" | jq -j '
     (.tool_input.command // null) as $c
     | if ($c | type) != "string" then error("no command")
-      else [$c, (.session_id // ""), (.agent_id // ""), (.agent_type // ""), (.cwd // "")]
+      else [$c, (.session_id // ""), (.agent_id // ""), (.agent_type // ""), (.cwd // ""),
+            (.tool_input.run_in_background // false)]
            | map(tostring) | join("\u0000") + "\u0000" end' 2>/dev/null) || true
-if ((${#fields[@]} < 5)) || [[ -z ${fields[0]} ]]; then
+if ((${#fields[@]} < 6)) || [[ -z ${fields[0]} ]]; then
     log_error "input not parsable or has no command string"
     exit 0
 fi
 cmd=${fields[0]:0:65536}
-session=${fields[1]} agent_id=${fields[2]} agent_type=${fields[3]} cwd=${fields[4]}
+session=${fields[1]} agent_id=${fields[2]} agent_type=${fields[3]} cwd=${fields[4]} background=${fields[5]}
 
 # The scanner: turns the command into one line per top-level simple command (quoted text and heredoc bodies
 # dropped, `sh -c` arguments inlined in parentheses), then tests each rule on those lines.
@@ -224,7 +226,397 @@ BEGIN {
 }
 AWK
 
+# Prints the folder the shell is left in by a command started in $CD_CWD, taking each command to succeed, or
+# nothing when that can't be told. The scanner above drops quoted text and nesting, so it can't answer this.
+read -r -d '' cdprog <<'AWK' || true
+function at(i) { return substr(s, i, 1) }
+function is_meta(c) { return c == "" || index(" \t\n;&|()<>", c) > 0 }
+
+# parens, arith, squote, ansi, backtick, skipdq, brace and subst take the index where a construct opens and
+# return the index of its last character.
+function parens(i,   d, c) {
+  for (; i <= n; i++) {
+    c = at(i)
+    if (c == "(") d++
+    else if (c == ")" && --d == 0) return i
+  }
+  return 0
+}
+function arith(i,   e) {
+  if (at(i + 1) != "(") return 0
+  e = parens(i)
+  return e && parens(i + 1) == e - 1 ? e : 0
+}
+function squote(i) {
+  for (i++; i <= n; i++) if (at(i) == "'") return i
+  bad = 1
+  return n
+}
+function ansi(i,   c) {
+  for (i++; i <= n; i++) { c = at(i); if (c == "\\") i++; else if (c == "'") return i }
+  bad = 1
+  return n
+}
+function backtick(i,   c) {
+  for (i++; i <= n; i++) { c = at(i); if (c == "\\") i++; else if (c == "`") return i }
+  bad = 1
+  return n
+}
+function skipdq(i,   c) {
+  for (i++; i <= n; i++) {
+    c = at(i)
+    if (c == "\\") i++
+    else if (c == "\"") return i
+    else if (c == "`") i = backtick(i)
+    else if (c == "$" && at(i + 1) == "(") i = subst(i + 1)
+    else if (c == "$" && at(i + 1) == "{") i = brace(i + 1)
+  }
+  bad = 1
+  return n
+}
+function brace(i,   c, d) {
+  for (; i <= n; i++) {
+    c = at(i)
+    if (c == "\\") i++
+    else if (c == "'") i = squote(i)
+    else if (c == "\"") i = skipdq(i)
+    else if (c == "`") i = backtick(i)
+    else if (c == "$" && at(i + 1) == "(") i = subst(i + 1)
+    else if (c == "{") d++
+    else if (c == "}" && --d == 0) return i
+  }
+  bad = 1
+  return n
+}
+# i is at "<<": queues the delimiter in hw and hd.
+function heredoc(i, hw, hd,   c, w) {
+  i += 2
+  hd[++hw[0]] = 0
+  if (at(i) == "-") { hd[hw[0]] = 1; i++ }
+  while (at(i) == " " || at(i) == "\t") i++
+  for (; i <= n && !is_meta(at(i)); i++) {
+    c = at(i)
+    if (c != "'" && c != "\"" && c != "\\") w = w c
+  }
+  hw[hw[0]] = w
+  return i - 1
+}
+# i is at a newline: returns the index just before the newline or end that follows the last queued body.
+function bodies(i, hw, hd,   h, k, ln) {
+  for (h = 1; h <= hw[0]; h++) {
+    while (i < n) {
+      for (k = i + 1; k <= n && at(k) != "\n"; k++) ;
+      ln = substr(s, i + 1, k - i - 1); i = k
+      if (hd[h]) sub(/^\t+/, "", ln)
+      if (ln == hw[h]) break
+    }
+  }
+  hw[0] = 0
+  return i - 1
+}
+# A command or process substitution, from its "(".
+function subst(i,   c, d, e, hw, hd) {
+  if ((e = arith(i))) return e
+  hw[0] = 0
+  for (; i <= n; i++) {
+    c = at(i)
+    if (c == "\\") i++
+    else if (c == "'") i = at(i - 1) == "$" ? ansi(i) : squote(i)
+    else if (c == "\"") i = skipdq(i)
+    else if (c == "`") i = backtick(i)
+    else if (c == "#" && index(" \t\n;&|(", at(i - 1))) { while (i < n && at(i + 1) != "\n") i++ }
+    else if (substr(s, i, 3) == "<<<") i += 2
+    else if (substr(s, i, 2) == "<<") i = heredoc(i, hw, hd)
+    else if (c == "\n" && hw[0]) i = bodies(i, hw, hd)
+    else if (c == "(") { if ((e = arith(i))) i = e; else d++ }
+    else if (c == ")" && --d == 0) return i
+  }
+  bad = 1
+  return n
+}
+
+# The word being read: w, with unk set when its value can't be told and quo when any of it was quoted.
+function add(c) { inword = 1; w = w c }
+function opaque() { inword = 1; unk = 1 }
+function lookup(name) {
+  if (name in var) add(var[name])
+  else if (name == "HOME" && !(name in lost) && ENVIRON["HOME"] != "") add(ENVIRON["HOME"])
+  else if (name == "PWD" && !(name in lost) && cur != "") add(cur)
+  else opaque()
+}
+function unset_var(name) { delete var[name]; lost[name] = 1 }
+# i is at "$", in or out of double quotes.
+function dollar(i, quoted,   c, e, k, name) {
+  c = at(i + 1)
+  if (c == "(") { opaque(); return subst(i + 1) }
+  if (c == "{") {
+    e = brace(i + 1); name = substr(s, i + 2, e - i - 2)
+    if (name ~ /^[A-Za-z_][A-Za-z0-9_]*$/) lookup(name); else opaque()
+    return e
+  }
+  if (c ~ /[A-Za-z_]/) {
+    for (k = i + 1; k <= n && at(k) ~ /[A-Za-z0-9_]/; k++) ;
+    lookup(substr(s, i + 1, k - i - 1))
+    return k - 1
+  }
+  if (c != "" && index("0123456789@*#?!$-", c)) { opaque(); return i + 1 }
+  if (!quoted && c == "'") { opaque(); return ansi(i + 1) }
+  if (!quoted && c == "\"") return i
+  add("$")
+  return i
+}
+function dquote(i,   c, d) {
+  inword = 1; quo = 1
+  for (i++; i <= n; i++) {
+    c = at(i)
+    if (c == "\"") return i
+    if (c == "\\") {
+      d = at(i + 1)
+      if (d != "" && index("$`\"\\\n", d)) { if (d != "\n") add(d); i++ } else add(c)
+    } else if (c == "$") i = dollar(i, 1)
+    else if (c == "`") { opaque(); i = backtick(i) }
+    else add(c)
+  }
+  bad = 1
+  return n
+}
+
+# The folder state: cur ("" when unknown), old for `cd -`, and the pushd stack.
+function snap() { return cur SUBSEP old SUBSEP stack }
+function restore(x,   a) { split(x, a, SUBSEP); cur = a[1]; old = a[2]; stack = a[3] }
+function join(dir,   a, b, i, m, k, r) {
+  if (substr(dir, 1, 1) != "/") {
+    if (cur == "") return ""
+    dir = cur "/" dir
+  }
+  m = split(dir, a, "/")
+  for (i = 1; i <= m; i++) {
+    if (a[i] == "..") { if (k) k-- }
+    else if (a[i] != "" && a[i] != ".") b[++k] = a[i]
+  }
+  for (i = 1; i <= k; i++) r = r "/" b[i]
+  return r == "" ? "/" : r
+}
+function go(to) { old = cur; cur = to }
+
+function assign(k,   p, name) {
+  p = index(word[k], "=")
+  name = substr(word[k], 1, p - 1)
+  if (sub(/[+]$/, "", name) || unkw[k]) unset_var(name)
+  else { var[name] = substr(word[k], p + 1); delete lost[name] }
+}
+# Applies the simple command collected in word[1..cnt] to the variables and the folder state.
+function run_cmd(   k, j, name, args, to) {
+  if (header == "for") { if (cnt) unset_var(word[1]); header = ""; cnt = 0; return }
+  if (!cnt) return
+  for (k = 1; k <= cnt && isas[k]; k++) ;
+  if (k > cnt) { for (j = 1; j <= cnt; j++) assign(j); cnt = 0; return }
+  while (k <= cnt && word[k] ~ /^(command|builtin|time|!)$/) k++
+  name = k <= cnt && !unkw[k] ? word[k] : ""
+  k++
+  if (name == "read" || name ~ /^(export|local|declare)$/) {
+    for (; k <= cnt; k++) {
+      if (name != "read" && isas[k]) assign(k)
+      else if (word[k] ~ /^[A-Za-z_][A-Za-z0-9_]*$/) unset_var(word[k])
+    }
+  } else if (name == "cd") {
+    while (k <= cnt && word[k] ~ /^-[LPe@]+$/) k++
+    if (k <= cnt && word[k] == "--") k++
+    args = cnt - k + 1
+    if (args <= 0) go(ENVIRON["HOME"])
+    else if (args == 1) {
+      if (unkw[k]) go("")
+      else if (word[k] == "-") go(old)
+      else go(join(word[k]))
+    }
+  } else if (name == "pushd") {
+    if (cnt == k && word[k] !~ /^[-+]/) {
+      to = unkw[k] ? "" : join(word[k])
+      stack = cur "\001" stack
+      go(to)
+    } else cur = ""
+  } else if (name == "popd") {
+    j = index(stack, "\001")
+    if (k > cnt && j) { to = substr(stack, 1, j - 1); stack = substr(stack, j + 1); go(to) }
+    else cur = ""
+  }
+  cnt = 0
+}
+
+# Frame `depth` holds where its current and-or list and pipeline began, and whether the pipeline moves nothing.
+function end_pipe() {
+  if (inpipe[depth] || afteror[depth]) restore(pipe[depth])
+  pipe[depth] = snap(); inpipe[depth] = 0; afteror[depth] = 0
+}
+# A command separator: ";" (also a newline), "&&", "||", "|" or "&".
+function operator(op) {
+  run_cmd(); redir = 0
+  if (op == "|") { restore(pipe[depth]); inpipe[depth] = 1; pending = 1; return }
+  end_pipe()
+  if (op == "&&" || op == "||") { if (op == "||") afteror[depth] = 1; pending = 1; return }
+  if (op == "&") { restore(list[depth]); pipe[depth] = snap() }
+  list[depth] = snap()
+}
+# A subshell and a function body end in the folder they started in.
+function push(type) {
+  depth++
+  ftype[depth] = type; own[depth] = type == "(" || fn; start[depth] = snap()
+  list[depth] = snap(); pipe[depth] = snap(); inpipe[depth] = 0; afteror[depth] = 0; pat[depth] = 0
+  fn = 0; pending = 0
+}
+function pop(type) {
+  if (!depth || ftype[depth] != type) { bad = 1; return }
+  run_cmd(); end_pipe()
+  if (own[depth]) restore(start[depth])
+  depth--; pending = 0; redir = 0
+}
+function keep(x, unknown, assignment) { cnt++; word[cnt] = x; unkw[cnt] = unknown; isas[cnt] = assignment; pending = 0 }
+
+function end_word(   x, u, q, a) {
+  if (!inword) return
+  x = w; u = unk; q = quo; a = isasn
+  w = ""; inword = 0; unk = 0; quo = 0; isasn = 0
+  if (redir) { redir = 0; return }
+  pending = 0
+  if (header == "function") { header = ""; fn = 1; pending = 1; return }
+  if (header == "case") {
+    if (x == "in" && !q && cnt) { header = ""; cnt = 0; pat[depth] = 1 }
+    else keep(x, u, a)
+    return
+  }
+  if (header == "for" && x == "do" && !q && cnt) run_cmd()
+  if (!cnt && !q && !u && header == "") {
+    if (pat[depth]) { if (x == "esac") { pop("case"); return } }
+    else if (x == "then" || x == "do" || x == "else" || x == "elif" || x == "!" || x == "time") return
+    else if (x == "{") { push("{"); return }
+    else if (x == "}") { pop("{"); return }
+    else if (x == "if") { push("if"); return }
+    else if (x == "fi") { pop("if"); return }
+    else if (x == "while" || x == "until") { push("loop"); return }
+    else if (x == "for" || x == "select") { push("loop"); header = "for"; return }
+    else if (x == "done") { pop("loop"); return }
+    else if (x == "case") { push("case"); header = "case"; return }
+    else if (x == "esac") { pop("case"); return }
+    else if (x == "function") { header = "function"; return }
+  }
+  keep(x, u, a)
+}
+
+# The index of the ")" that follows i with only blanks between, or 0.
+function empty_parens(i) {
+  for (i++; at(i) == " " || at(i) == "\t"; i++) ;
+  return at(i) == ")" ? i : 0
+}
+# i is at "[[": returns the index of the last character of its "]]".
+function test_end(i,   c) {
+  for (i += 2; i <= n; i++) {
+    c = at(i)
+    if (c == "\\") i++
+    else if (c == "'") i = squote(i)
+    else if (c == "\"") i = skipdq(i)
+    else if (c == "$" && at(i + 1) == "(") i = subst(i + 1)
+    else if (substr(s, i, 2) == "]]" && index(" \t\n", at(i - 1)) && is_meta(at(i + 2))) return i + 1
+  }
+  bad = 1
+  return n
+}
+
+BEGIN {
+  while ((getline ln) > 0) s = s (got++ ? "\n" : "") ln
+  n = length(s)
+  cur = ENVIRON["CD_CWD"]; cur = join(cur)
+  depth = 0; list[0] = snap(); pipe[0] = snap()
+  hw[0] = 0
+  for (i = 1; i <= n && !bad; i++) {
+    c = at(i); d = at(i + 1)
+    if (c == "\\") {
+      if (d != "\n") { add(d); quo = 1 }
+      i++
+    } else if (c == "'") {
+      e = squote(i); add(substr(s, i + 1, e - i - 1)); quo = 1; i = e
+    } else if (c == "\"") i = dquote(i)
+    else if (c == "$") i = dollar(i, 0)
+    else if (c == "`") { opaque(); i = backtick(i) }
+    else if (c == " " || c == "\t") end_word()
+    else if (c == "#" && !inword) { while (i < n && at(i + 1) != "\n") i++ }
+    else if (c == "\n") {
+      end_word()
+      if (hw[0]) i = bodies(i, hw, hd)
+      if (header != "case" && !pat[depth] && !pending) operator(";")
+    } else if (c == ";") {
+      end_word()
+      operator(";")
+      if (d == ";" || d == "&") {
+        i++
+        if (d == ";" && at(i + 1) == "&") i++
+        if (ftype[depth] == "case") pat[depth] = 1
+      }
+    } else if (c == "&" && d != ">") {
+      end_word()
+      if (d == "&") { operator("&&"); i++ } else operator("&")
+    } else if (c == "|") {
+      end_word()
+      if (pat[depth]) continue
+      if (d == "|") { operator("||"); i++ } else { operator("|"); if (d == "&") i++ }
+    } else if ((c == "<" || c == ">") && d == "(") {
+      opaque(); i = subst(i + 1)
+    } else if (c == "<" || c == ">" || c == "&") {
+      if (inword && !quo && w ~ /^[0-9]+$/) { w = ""; inword = 0 }
+      end_word()
+      if (substr(s, i, 3) == "<<<") { i += 2; redir = 1 }
+      else if (substr(s, i, 2) == "<<") i = heredoc(i, hw, hd)
+      else {
+        if (c == "&") { i++; if (at(i + 1) == ">") i++ }
+        else if (d == ">" || d == "&" || (c == ">" && d == "|")) i++
+        redir = 1
+      }
+    } else if (c == "(") {
+      if (inword && isasn && at(i - 1) == "=") { unk = 1; i = subst(i); continue }
+      end_word()
+      if (pat[depth]) continue
+      if ((cnt == 1 || (fn && !cnt)) && (e = empty_parens(i))) { cnt = 0; fn = 1; pending = 1; i = e }
+      else if (cnt) bad = 1
+      else if ((e = arith(i))) { keep("((", 1, 0); i = e }
+      else push("(")
+    } else if (c == ")") {
+      end_word()
+      if (pat[depth]) { cnt = 0; pat[depth] = 0 }
+      else pop("(")
+    } else if (c == "[" && d == "[" && !inword && !cnt && index(" \t\n", at(i + 2))) {
+      keep("[[", 1, 0); i = test_end(i)
+    } else if (c == "~" && (!inword || (isasn && at(i - 1) == "="))) {
+      if ((d == "/" || is_meta(d)) && ENVIRON["HOME"] != "") add(ENVIRON["HOME"])
+      else { add(c); unk = 1 }
+    } else if (c == "*" || c == "?" || c == "[") { add(c); unk = 1 }
+    else {
+      if (c == "=" && !isasn && !quo && !unk && w ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?$/) isasn = 1
+      add(c)
+    }
+  }
+  end_word(); run_cmd()
+  if (bad || depth) exit
+  end_pipe()
+  if (cur != "") print cur
+}
+AWK
+
+# Claude Code takes a worktree that a main session's shell stays in for the session's own folder, and only one
+# inside the session's working directories keeps the shell.
+lead_cd_fires() {
+    local end project=${CLAUDE_PROJECT_DIR:-$cwd} inside='/.claude/worktrees/?*'
+    [[ -z $agent_id && $background != true && $cwd == /* && $cwd != *$inside ]] || return 1
+    [[ ${CLAUDE_PROJECT_DIR:-} != *$inside ]] || return 1
+    ((${#fields[0]} <= 65536)) || return 1
+    [[ $cmd =~ (^|[^A-Za-z0-9_-])(cd|pushd)($|[^A-Za-z0-9_-]) ]] || return 1
+    [[ $cmd == *worktrees* || $cwd == *worktrees* ]] || return 1
+    end=$(printf '%s' "$cmd" | CD_CWD=$cwd gawk "$cdprog" 2>/dev/null) || end=
+    [[ $end == *$inside && ($end == "${project%/}"/* || $end == "${cwd%/}"/*) ]]
+}
+
 rules=$(printf '%s' "$cmd" | gawk "$prog" 2>/dev/null) || rules=
+if lead_cd_fires; then
+    rules+=${rules:+$'\n'}lead-worktree-cd
+fi
 [[ -n $rules ]] || exit 0
 
 # shellcheck disable=SC2016
@@ -235,10 +627,12 @@ declare -A msg=(
     [build-no-lock]="builds and tests run through workflow-lock --build <command>."
     [timeout-outside-lock]="use workflow-lock --build --limit <minutes> <command> rather than timeout around a build or test."
     [loop-no-limit]="this loop has no timeout, counter or break; bound it (timeout N, a counter, a break)."
+    [lead-worktree-cd]="a cd that lasts makes Claude Code take the worktree for this session's own folder, tell it not to go back, and workflow-land refuse; write git -C <worktree> ..., or (cd <worktree> && ...) in parentheses."
 )
 
 mode_of() {
     local m=warn line
+    [[ $1 != lead-worktree-cd ]] || m=deny
     if [[ -r $modes ]]; then
         while IFS= read -r line || [[ -n $line ]]; do
             line=${line%%#*}
