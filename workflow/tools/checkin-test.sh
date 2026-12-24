@@ -12,7 +12,7 @@ notes_tool=workflow-notes
 [[ $# -lt 3 ]] || notes_tool=$(realpath "$3")
 tmp=$(realpath "$(mktemp -d)")
 export HOME=$tmp/home GIT_CONFIG_NOSYSTEM=1
-export WORKFLOW_REPOS_DIR=$tmp/repos WORKFLOW_NOTES_DIR=$tmp/notes
+export WORKFLOW_REPOS_DIR=$tmp/repos WORKFLOW_NOTES_DIR=$tmp/notes XDG_RUNTIME_DIR=$tmp/run
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_GLOBAL XDG_CONFIG_HOME
 trap 'rm -rf "${tmp:?}"' EXIT
 mkdir "$HOME"
@@ -171,7 +171,6 @@ shared_report | grep -q '^shared file: f: agent-c1 agent-w1 agent-w2$' ||
     fail "a file another worker also changed is reported with all three, got: $(shared_report)"
 ok "a file another worker also changed is reported with all three"
 
-export XDG_RUNTIME_DIR=$tmp/run
 locks=$XDG_RUNTIME_DIR/workflow-locks
 mkdir -p "$locks"
 sleep 600 &
@@ -321,6 +320,34 @@ touch "$state/cpu.999999.1"
 lock_report >/dev/null
 [[ ! -e $state/cpu.999999.1 && -e $sfile ]] || fail "state of a process that ended is removed"
 ok "state of a process that ended is removed"
+
+# The check-in makes its state directory between reading the holder records and reading the holder's start time again.
+sleep 600 &
+ending=$!
+trap 'kill "$holder" "$waiter" "$ending" 2>/dev/null || true; rm -rf "${tmp:?}"' EXIT
+stat=$(<"/proc/$ending/stat")
+stat=${stat##*) }
+# shellcheck disable=SC2086
+set -- $stat
+rm -f "$locks"/*.holder
+hold "machine.lock.$ending.holder" "$ending" "${20}" 25 "--build cargo build "
+cat >"$tmp/end-hold" <<EOF
+mkdir() {
+    if [[ "\$*" == "-p $state" ]]; then
+        kill $ending
+        for _ in {1..100}; do
+            [[ -e /proc/$ending ]] || break
+            sleep 0.1
+        done
+    fi
+    command mkdir "\$@"
+}
+EOF
+got=$(BASH_ENV=$tmp/end-hold lock_report)
+[[ ! -e /proc/$ending ]] || fail "the holder didn't end during the check-in"
+grep -q "held 25 min .*pid $ending: --build" <<<"$got" || fail "a hold that ends during the check-in doesn't cut the report off, got: $got"
+ok "a hold that ends during the check-in doesn't cut the report off"
+rm -f "$locks"/*.holder
 
 # The slots lines. The agents above are removed so that the case controls whether one runs.
 if [[ -n $slots ]]; then

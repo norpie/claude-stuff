@@ -249,7 +249,9 @@ if ((${#checked[@]} > 0)); then
             # shellcheck disable=SC2206
             queue+=(${kids[$p]-})
         done
-        sfile=$state/cpu.$pid.$(start_ticks "$pid")
+        # The hold can have ended since its record was read.
+        ticks=$(start_ticks "$pid") || continue
+        sfile=$state/cpu.$pid.$ticks
         read -r seen_cpu seen_at 2>/dev/null <"$sfile" || { seen_cpu=''; seen_at=''; }
         if [[ $seen_cpu != "$total" ]]; then
             echo "$total $now" >"$sfile"
