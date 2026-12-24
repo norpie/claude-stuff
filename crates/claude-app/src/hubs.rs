@@ -415,6 +415,11 @@ impl Hubs {
         }
     }
 
+    /// Whether the app is in the foreground now.
+    pub fn foreground(&self) -> bool {
+        self.foreground.load(Ordering::Relaxed)
+    }
+
     /// The notifications to post or cancel since the last call.
     pub fn take_notification_changes(&self) -> Vec<Change> {
         std::mem::take(

@@ -304,8 +304,8 @@ fn emit_download(app: &tauri::AppHandle, view: Option<DownloadView>) {
     }
 }
 
-/// Saves a file attached to a queue item to Downloads; an APK also opens the installer. Returns
-/// what the page should say. Its cached copy goes, unless the item shows it as an image. The
+/// Saves a file attached to a queue item to Downloads; an APK also opens the installer if the app
+/// is in front. Returns what the page should say. Its cached copy goes, unless the item shows it as an image. The
 /// page hears how far it is as `download` events, and Android shows a notification.
 #[tauri::command]
 async fn queue_download(
@@ -338,7 +338,7 @@ async fn queue_download(
             .await
             .map_err(|e| format!("{e:#}"))?;
         emit_download(&app, downloads.saving(&key));
-        save_download(&app, &saved).await
+        save_download(&app, &hubs, &saved).await
     };
     tokio::pin!(work);
     let mut tick = tokio::time::interval(NOTICE_TICK);
@@ -368,13 +368,21 @@ async fn queue_download(
 /// saved file's URI.
 async fn save_download(
     app: &tauri::AppHandle,
+    hubs: &Hubs,
     saved: &hubs::SavedFile,
 ) -> Result<(String, Option<String>), String> {
     let done = if cfg!(target_os = "android") {
-        let install = saved.media_type == APK;
+        let apk = saved.media_type == APK;
+        // Android doesn't let an app in the background open another screen.
+        let install = apk && hubs.foreground();
         let uri = notifier::save(app, &saved.path, &saved.name, &saved.media_type, install).await?;
         let said = if install {
             "Opening the installer".to_string()
+        } else if apk {
+            format!(
+                "Saved to Downloads/{}. Tap its notification to install.",
+                saved.name
+            )
         } else {
             format!("Saved to Downloads/{}", saved.name)
         };
