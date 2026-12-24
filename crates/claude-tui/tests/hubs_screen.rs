@@ -70,7 +70,8 @@ async fn pairing_a_second_hub_from_the_screen_shows_its_sessions_and_writes_its_
     assert!(h.screen().contains("one"));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+/// On one thread: the pairing can't get ahead of the test before its next await.
+#[tokio::test]
 async fn closing_the_pairing_dialog_leaves_its_pairing_running() {
     let (_first, dir, mut h) = two_hubs(120).await;
     let second = common::start("beta").await;
