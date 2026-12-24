@@ -117,9 +117,10 @@ the user asks for planned work in it, `workflow-notes init` makes its notes fold
   378 and cost another repo's worker 40 minutes.)
 - **Something two sessions can't use at once** (a device, a database, a fixed port) goes through `--need <name>`, with
   the name in `~/.claude/workflow/resources.toml`. Run `AGENTS.md`'s status command first: the user may be on it.
-- **Memory**: a run through the lock gets 32 GB and is killed past it; one that needs more takes `--memory-limit <GB>`.
-  A heavy program outside it (a benchmark, a model load) gets `systemd-run --user --scope -p MemoryMax=16G -p
-  MemorySwapMax=0 <command>`, or a higher figure. (constellation, 12-24: one grew to 49 GB and ended its lead.)
+- **Memory**: a run through the lock gets about half the machine's memory (32 GB on jupiter, 8 on mars; `workflow-lock
+  --help` says) and is killed past it; one that needs more takes `--memory-limit <GB>`. A heavy program outside it (a
+  benchmark, a model load) gets `systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 <command>`, or a higher
+  figure. (constellation, 12-24: one grew to 49 GB and ended its lead.)
 - **Give the lock back between runs**: size a run to what it has to show, and release the lock while reading
   results or waiting on a timer. Agree a hold of over 10 minutes with the lead first. (claude, 12-04: one took 30.)
 - Follow only your own runs' results, so other sessions' runs don't wake you.
@@ -139,10 +140,9 @@ and lands branches. Other sessions and subagents are workers, who don't need the
   start, read the brief and the files it names in one turn, as parallel calls. (tandem, 12-09: briefs of 600–2,000
   lines, up to 191k characters, read in 300-line ranges; investigators reached 150k of context in a median 7 minutes,
   and paid for every later call at that size.)
-- **The final report is the message to the lead**, and is brief: what changed, the commits, the tests run and
-  their results, and what is still open. Mid-run, message the lead (`SendMessage` to `main`; there is no
-  `team-lead`) only for something it must act on: a blocker, a shared-file conflict, a finding that affects
-  another agent.
+- **The final report is the message to the lead**, and is brief: what changed, the commits, the tests run and their
+  results, and what is still open. Mid-run, message the lead (`SendMessage` to `main`; there is no `team-lead`) only
+  for something it must act on: a blocker, a shared-file conflict, a finding that affects another agent.
 - **Waiting on your own long run** (a build or test run): in a worker or other subagent, a Bash command that
   runs past 3 minutes is moved to the background whatever its timeout, and its end wakes you with a notice.
   In the lead's session a command moves there only at its timeout and holds the session until then, so the
