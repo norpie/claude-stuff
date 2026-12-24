@@ -698,13 +698,13 @@ new_repo
 change "$repo" notes
 GIT_AUTHOR_EMAIL=t@example.invalid change "$wt" bad
 GIT_AUTHOR_EMAIL=u@example.invalid change "$wt" worse
-refused 8 "the first [0-9a-f]{9}, whose author is t@example.invalid" one
+refused 8 "the first [0-9a-f]{9} \\(change bad\\), whose author is t@example.invalid" one
 verdict "NOT LANDED one \\(exit 8\\): commits with a test's email: 2, .*"
 [[ $(checks) == 0 ]] || fail "a branch with a test's author was checked"
 new_repo
 GIT_COMMITTER_EMAIL=T@EXAMPLE.INVALID change "$wt" bad
 bad=$(at one)
-refused 8 "1, the first ${bad:0:9}, whose committer is T@EXAMPLE.INVALID" one
+refused 8 "1, the first ${bad:0:9} \\(change bad\\), whose committer is T@EXAMPLE.INVALID" one
 [[ $(checks) == 0 ]] || fail "a branch with a test's committer was checked"
 (cd "$wt" && refused 8 'whose committer is' --check)
 (cd "$wt" && exits 8 --check)

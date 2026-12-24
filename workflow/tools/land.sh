@@ -184,16 +184,17 @@ known_good() { # <commit>
     git -C "$main" merge-base main "$1"
 }
 
-# Sets `tainted` to why the commits can't go to main, or to nothing.
+# Sets `tainted` to why the commits can't go to main, or to nothing. It has the subject too, since the branch no longer
+# has a rebased commit's sha once the rebase is undone.
 find_test_identity() { # <worktree> <range>
-    local list sha author committer count=0 first=''
+    local list sha author committer subject count=0 first=''
     tainted=''
-    list=$(git -C "$1" log --reverse --topo-order --format='%H%x1f%ae%x1f%ce' "$2" --)
-    while IFS=$'\x1f' read -r sha author committer; do
+    list=$(git -C "$1" log --reverse --topo-order --format='%H%x1f%ae%x1f%ce%x1f%s' "$2" --)
+    while IFS=$'\x1f' read -r sha author committer subject; do
         if [[ ${author,,} == *.invalid ]]; then
-            : "${first:=$(short "$sha"), whose author is $author}"
+            : "${first:=$(short "$sha") (${subject:0:60}), whose author is $author}"
         elif [[ ${committer,,} == *.invalid ]]; then
-            : "${first:=$(short "$sha"), whose committer is $committer}"
+            : "${first:=$(short "$sha") (${subject:0:60}), whose committer is $committer}"
         else
             continue
         fi
