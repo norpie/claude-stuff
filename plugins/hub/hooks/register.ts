@@ -7,7 +7,7 @@ import type { Running, Task, Windows } from '../types'
 
 type Any = any
 
-const MOD_VERSION = '0.21.0'
+const MOD_VERSION = '0.22.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -72,6 +72,11 @@ const TERMINAL_ONLY = new Set(['diff'])
 const WINDOWS = { plugin: 'hub', key: 'windows' } as const
 const RUNNING = { plugin: 'hub', key: 'running' } as const
 const CRON_WATCH_MS = 10_000
+// The prompt of the leads' check-in timer (workflow/LEAD.md).
+const CHECKIN_PROMPT = 'Check-in: check on the running agents per ~/.claude/workflow/LEAD.md.'
+// The next timer comes up to 22 minutes after a dropped one and the prompt cache lapses after about 54,
+// so a check-in this long after the last turn is let through.
+const CHECKIN_SKIP_MS = 30 * 60 * 1000
 // Claude Code gives all the hooks of an exit 1.5 s together.
 const EXIT_FLUSH_MS = 500
 const LIST_MAX = 50
@@ -527,6 +532,8 @@ const S = {
   contextOwed: false,
   // The main loop's running turn, from its turn.start to its turn.complete.
   mainTurn: undefined as string | undefined,
+  // When the main loop's last turn ended, and whether it ended with an answer.
+  lastEnd: undefined as { at: number; answered: boolean } | undefined,
   // Background task ids the main turns' tool results named (a Bash an abort moved to the background).
   bashTasks: new Map<string, Set<string>>(),
   // Resolvers of aborts waiting for their turn's end.
@@ -612,6 +619,49 @@ async function foreignCopy($: EngineInterface, from: string): Promise<string | u
   const repo = there.mainRoot ?? there.root
   if (repo === own || repo.startsWith(`${own}/`)) return undefined
   return `the shell is in ${from}, so the agent's worktree would be made in another repo (${repo}). Run cd ${root} first, then start the agent again.`
+}
+
+// Why a check-in from the timer can be dropped; undefined lets it through.
+async function idleCheckin($: EngineInterface): Promise<string | undefined> {
+  const last = S.lastEnd
+  if (!last) return undefined
+  const now = await $.clock.now()
+  if (now - last.at >= CHECKIN_SKIP_MS) return undefined
+  const path = (await $.session.info()).transcriptPath
+  if (!path) return undefined
+  const tail = await $.process.run(['tail', '-n', '200', path], { timeoutMs: 5000 })
+  if (tail.exitCode !== 0 || tail.isStdoutTruncated) return undefined
+  const reply = lastReply(tail.stdout)
+  if (!reply) return undefined
+  // This prompt is what sets a lead that an error stopped going again, whatever the script would say.
+  if (reply.isApiErrorMessage || reply.apiError) {
+    const resetsAt = reply.apiErrorParams?.rate_limit_info?.resetsAt
+    const ahead = reply.apiError === 'usage_limit_reached' && Number.isFinite(resetsAt) && resetsAt * 1000 > now
+    return ahead ? `check-in skipped: the usage limit resets at ${localTime(resetsAt * 1000)}` : undefined
+  }
+  if (!last.answered) return undefined
+  const root = await $.session.root()
+  if (!root) return undefined
+  const found = await $.process.run(['workflow-checkin'], { cwd: root, timeoutMs: 30_000 })
+  const silent = found.exitCode === 0 && !found.stdout.trim() && !found.stderr.trim()
+  return silent ? 'check-in skipped: nothing found' : undefined
+}
+
+// The main conversation's last assistant entry of a transcript's tail; undefined when a damaged one is after it.
+function lastReply(transcript: string): Any | undefined {
+  const lines = transcript.split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i] ?? ''
+    let entry: Any
+    try {
+      entry = JSON.parse(line)
+    } catch {
+      if (line.includes('"type":"assistant"')) return undefined
+      continue
+    }
+    if (entry?.type === 'assistant' && !entry.isSidechain) return entry
+  }
+  return undefined
 }
 
 async function buildHello($: EngineInterface, id: string) {
@@ -1680,7 +1730,20 @@ export const register: Register = on => {
     return next(e)
   })
 
+  on('prompt.submit', async ($, e, next) => {
+    const ev = e as Any
+    const timer = ev.text === CHECKIN_PROMPT && ev.origin?.kind === 'scheduled-trigger'
+    if (!timer || ev.turnId !== undefined || ev.command || ev.attachments) return next(e)
+    const reason = await attempt(() => idleCheckin($))
+    return reason ? { drop: reason } : next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
+    const { agentId, reason } = e as Any
+    if (!agentId) {
+      const at = await attempt(() => $.clock.now())
+      S.lastEnd = at === undefined ? undefined : { at, answered: reason === 'answer' }
+    }
     guarded(() => {
       touch($)
       const ev = e as Any
@@ -1715,6 +1778,8 @@ export const register: Register = on => {
   })
 
   on('classic.PostModelSwitch', async ($, e, next) => {
+    // A model's own usage limit ends with a switch.
+    S.lastEnd = undefined
     guarded(() => {
       touch($)
       const model = (e as Any).to_model
@@ -1868,6 +1933,7 @@ export const register: Register = on => {
       S.sid = undefined
       S.clearedFrom = ev.reason === 'clear' && ended ? ended : undefined
       S.mainTurn = undefined
+      S.lastEnd = undefined
       S.bashTasks.clear()
       S.waiting = []
       S.mainContext = undefined

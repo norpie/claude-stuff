@@ -101,6 +101,9 @@
   orchestrator's role, and a changed `cwd` sends a new hello at the turn's end (`checkPlace`).
   Mod 0.21.0: refuses a main conversation's agent with `isolation: "worktree"` while the shell is in another repo than
   the session's (`vcs.isolate`, `foreignCopy`), where its copy would be made; whatever it can't tell, it lets through.
+  Mod 0.22.0: drops the check-in timer's prompt (`CHECKIN_PROMPT`, `prompt.submit`, `idleCheckin`) when
+  `workflow-checkin` prints nothing, or while the usage limit that ended the last turn hasn't reset (read from the
+  transcript's last reply, `lastReply`); it lets it through 30 minutes after the last turn and on any doubt.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`: the `compact` tool, the `context` tool (the caller's tokens, window and compaction point; a subagent's from `$.agent.list()`, its point worked out by `agentWindow` from the windows set at the session's start, kept in `$.state`), the `rename` tool (`/rename` at the turn's end, kept over an interruption), and the main session's nudge to compact past `NUDGE_AT` (150k, then every 50k), appended at `turn.complete`. A hooks module must not pass `$` to a nested function or call `$.env.get` with a non-literal name, or Claude Code silently skips it.
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.

@@ -123,3 +123,188 @@ for (const broken of ['session.root', 'vcs.detect'] as const) {
     expect(await $.vcs.isolate({ name: 'agent-a', from: '/r/notes', for: 'agent', agentId: 'a', base: 'head' })).toEqual(COPY)
   })
 }
+
+const CHECKIN = 'Check-in: check on the running agents per ~/.claude/workflow/LEAD.md.'
+const MIN = 60_000
+const NOW = 1_700_000_000_000
+const SILENT = { exitCode: 0, stdout: '', stderr: '' }
+
+const assistant = (more: Any = {}) => JSON.stringify({ type: 'assistant', isSidechain: false, ...more })
+const apiError = (error: string, resetsAt?: unknown) =>
+  assistant({ isApiErrorMessage: true, apiError: error, apiErrorParams: { rate_limit_info: { resetsAt } } })
+const limit = (resetsAt?: unknown) => apiError('usage_limit_reached', resetsAt)
+const AHEAD = NOW / 1000 + 3600
+const tailOf = (...lines: string[]) => ({ exitCode: 0, stdout: `${lines.join('\n')}\n` })
+
+// A lead whose check-in would be dropped, unless a test changes what the script, `tail` or the root answer.
+function lead($: Any, on: Any) {
+  const at = {
+    script: SILENT as Any,
+    tail: tailOf(assistant()) as Any,
+    root: '/r/app' as string | undefined,
+    transcript: '/t/s1.jsonl',
+    runs: [] as Any[],
+    entered: [] as string[],
+    clock: mock.clock(on, { now: NOW }),
+    turn: (more: Any = {}) =>
+      $.turn.complete({ turnId: 't', reason: 'answer', answer: '', durationMs: 1, isAborted: false, ...more }),
+    submit: (more: Any = {}) =>
+      $.prompt.submit({ text: CHECKIN, origin: { kind: 'scheduled-trigger' }, wait: false, ...more }),
+    scripts: () => at.runs.filter((r) => r.argv[0] === 'workflow-checkin'),
+  }
+  mock.env(on, {})
+  mock.store(on)
+  on('session.root', () => ({ value: at.root }))
+  on('session.info', () => ({ value: { transcriptPath: at.transcript } }))
+  on('process.run', (_: Any, e: Any) => {
+    at.runs.push(e)
+    const answer = e.argv[0] === 'tail' ? at.tail : at.script
+    if (answer instanceof Error) throw answer
+    return { value: { stderr: '', isStdoutTruncated: false, isStderrTruncated: false, ...answer } }
+  })
+  on('prompt.submit', (_: Any, e: Any) => {
+    at.entered.push(e.text)
+    return { text: e.text }
+  })
+  on('turn.complete', (_: Any, e: Any) => ({ text: e.answer }))
+  on('session.end', () => ({ sessionId: 's1' }))
+  on('classic.PostModelSwitch', () => ({}))
+  return at
+}
+
+async function dropped(at: Any, reason: string | RegExp = 'check-in skipped: nothing found') {
+  const result: Any = await at.submit()
+  if (typeof reason === 'string') expect(result.drop).toEqual(reason)
+  else expect(result.drop).toMatch(reason)
+  expect(at.entered).toEqual([])
+}
+
+async function through(at: Any, more: Any = {}) {
+  const text = more.text ?? CHECKIN
+  expect(await at.submit(more)).toEqual({ text })
+  expect(at.entered).toEqual([text])
+}
+
+test('a check-in that finds nothing is dropped, the script run in the project', async ($, on) => {
+  const at = lead($, on)
+  await at.turn()
+  await dropped(at)
+  expect(at.runs.map((r) => r.argv)).toEqual([['tail', '-n', '200', '/t/s1.jsonl'], ['workflow-checkin']])
+  expect(at.scripts()[0].init.cwd).toBe('/r/app')
+})
+
+for (const [name, change] of [
+  ['the script prints', { script: { ...SILENT, stdout: 'housekeeping: x\n' } }],
+  ['the script prints on stderr', { script: { ...SILENT, stderr: 'warning\n' } }],
+  ['the script fails', { script: { ...SILENT, exitCode: 1 } }],
+  ['the script times out', { script: new Error('timed out') }],
+  ['the root is unknown', { root: undefined }],
+  ['there is no transcript', { transcript: '' }],
+  ['tail fails', { tail: { ...tailOf(assistant()), exitCode: 1 } }],
+  ["tail's output is cut", { tail: { ...tailOf(assistant()), isStdoutTruncated: true } }],
+  ['the transcript holds no reply', { tail: tailOf('{"type":"user"}') }],
+  ['the last reply is damaged', { tail: tailOf(assistant(), '{"type":"assistant","mess') }],
+  ['the last reply was another API error', { tail: tailOf(apiError('overloaded', AHEAD)) }],
+  ["the limit's reset has passed", { tail: tailOf(limit(NOW / 1000 - 1)) }],
+  ['the limit names no reset', { tail: tailOf(limit()) }],
+  ["the limit's reset isn't a number", { tail: tailOf(limit(String(AHEAD))) }],
+] as const) {
+  test(`a check-in is let through when ${name}`, async ($, on) => {
+    const at = lead($, on)
+    Object.assign(at, change)
+    await at.turn()
+    await through(at)
+  })
+}
+
+test('a check-in is dropped 29 minutes after the last turn and let through at 30', async ($, on) => {
+  const at = lead($, on)
+  await at.turn()
+  await at.clock.advance(29 * MIN)
+  await dropped(at)
+  await at.clock.advance(MIN)
+  await through(at)
+})
+
+test('a check-in is let through before any turn of the main conversation', async ($, on) => {
+  const at = lead($, on)
+  await at.turn({ agentId: 'a' })
+  await through(at)
+})
+
+test("an agent's turn doesn't put off the check-in", async ($, on) => {
+  const at = lead($, on)
+  await at.turn()
+  await at.clock.advance(30 * MIN)
+  await at.turn({ agentId: 'a' })
+  await through(at)
+})
+
+test('a check-in is let through after an aborted turn', async ($, on) => {
+  const at = lead($, on)
+  await at.turn({ reason: 'aborted', isAborted: true })
+  await through(at)
+})
+
+test('a check-in is let through after the session ended', async ($, on) => {
+  const at = lead($, on)
+  await at.turn()
+  await $.session.end({ reason: 'clear', sessionId: 's1' } as Any)
+  await through(at)
+})
+
+test('a check-in is dropped while the usage limit holds, without running the script', async ($, on) => {
+  const at = lead($, on)
+  at.tail = tailOf(assistant(), limit(AHEAD), '{"type":"system"}')
+  at.script = { ...SILENT, stdout: 'something\n' }
+  await at.turn({ reason: 'error' })
+  await dropped(at, /^check-in skipped: the usage limit resets at (\d\d-\d\d )?\d\d:\d\d$/)
+  expect(at.scripts()).toEqual([])
+})
+
+for (const [name, after] of [
+  ['a model switch', (_: Any, $: Any) => $.classic.PostModelSwitch({ to_model: 'claude-other' })],
+  ['30 minutes', (at: Any) => at.clock.advance(30 * MIN)],
+] as const) {
+  test(`a check-in is let through at a limit after ${name}`, async ($, on) => {
+    const at = lead($, on)
+    at.tail = tailOf(limit(AHEAD))
+    await at.turn({ reason: 'error' })
+    await after(at, $)
+    await through(at)
+  })
+}
+
+const SIDE_LIMIT = assistant({
+  isSidechain: true,
+  apiError: 'usage_limit_reached',
+  apiErrorParams: { rate_limit_info: { resetsAt: AHEAD } },
+})
+
+for (const [name, lines] of [
+  ["a subagent's limit", [assistant(), SIDE_LIMIT]],
+  ['a limit before a normal reply', [limit(AHEAD), assistant()]],
+] as const) {
+  test(`${name} doesn't count`, async ($, on) => {
+    const at = lead($, on)
+    at.tail = tailOf(...lines)
+    await at.turn()
+    await dropped(at)
+  })
+}
+
+for (const [name, more] of [
+  ['typed', { origin: { kind: 'composer' } }],
+  ['from a plugin', { origin: { kind: 'plugin', name: 'x' } }],
+  ['of unknown origin', { origin: { kind: 'unclassified' } }],
+  ['entering a running turn', { turnId: 't2' }],
+  ['with an attachment', { attachments: [{ type: 'image' }] }],
+  ['in other words from the timer', { text: `${CHECKIN} ` }],
+] as const) {
+  test(`a check-in ${name} is never dropped`, async ($, on) => {
+    const at = lead($, on)
+    await at.turn()
+    await through(at, more)
+    expect(at.runs).toEqual([])
+  })
+}
