@@ -1062,6 +1062,11 @@ const Transcript = (() => {
 
   const SLASH_ROWS = 8;
   const SLASH_RETRY_MS = 30000;
+  // Answered here with the model panel, so no hub lists them.
+  const PICKERS = [
+    { name: "model", description: "Switch this session's model" },
+    { name: "effort", description: "Switch this session's effort" },
+  ];
   const slash = new Map(); // hub/session -> { list, at, loading }
 
   function slashId(k) { return k ? `${k.hub_id}/${k.session_id}` : ""; }
@@ -1102,7 +1107,9 @@ const Transcript = (() => {
     if (!typing) { box.hidden = true; return; }
     loadSlash(key);
     const have = slash.get(slashId(key));
-    const rows = have && have.list ? slashMatches(have.list, text.value.slice(1)) : [];
+    const own = canSwitch() ? PICKERS : [];
+    const listed = ((have && have.list) || []).filter((c) => !own.some((o) => o.name === c.name));
+    const rows = have && !have.loading ? slashMatches([...own, ...listed], text.value.slice(1)) : [];
     box.hidden = !rows.length;
     box.replaceChildren(...rows.map((c) => {
       const row = h("button", { class: "c-slash-row" },
@@ -1113,6 +1120,7 @@ const Transcript = (() => {
       row.addEventListener("pointerdown", (e) => e.preventDefault());
       row.addEventListener("click", () => {
         text.value = `/${c.name} `;
+        if (takePickerCommand()) return;
         text.focus();
         text.setSelectionRange(text.value.length, text.value.length);
         grow();
@@ -1220,6 +1228,19 @@ const Transcript = (() => {
   function canSwitch() {
     const s = head && head.session;
     return !!(key && !key.agent_id && s && s.controls && s.live && s.connected && !s.ended);
+  }
+
+  // Opens the panel in place of a `/model` or `/effort` in the composer. True when it did.
+  function takePickerCommand() {
+    if (!canSwitch() || !Agents.pickerCommand(text.value)) return false;
+    text.value = "";
+    drafts.delete(draftKey());
+    grow();
+    refreshSend();
+    renderSlash();
+    text.blur();
+    openModels();
+    return true;
   }
 
   function openModels() {
@@ -1365,16 +1386,7 @@ const Transcript = (() => {
   $("c-send").addEventListener("click", async () => {
     const body = text.value;
     if (!key || (!body.trim() && (key.agent_id || !images.length))) return;
-    if (canSwitch() && Agents.pickerCommand(body)) {
-      text.value = "";
-      drafts.delete(draftKey());
-      grow();
-      refreshSend();
-      renderSlash();
-      text.blur();
-      openModels();
-      return;
-    }
+    if (takePickerCommand()) return;
     const action = key.agent_id
       ? { type: "note", agent_id: key.agent_id, text: body }
       : {
