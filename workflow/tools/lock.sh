@@ -17,7 +17,7 @@ Usage: workflow-lock [options] <command> [args]
 
 While builds run or wait, --quiet and --load runs let them go first until 20 minutes after the last such run
 ended; then all that wait run one after another, starting for at most 10 minutes before the builds go again.
-While 4 builds or more run, further ones start one at a time, and only while CPU pressure is low.
+While 6 builds or more run, further ones start one at a time, and only while CPU pressure is low.
 A run is stopped at its limit, 20 minutes for --build and 60 otherwise; a --first run has none unless given one.
 A run and all its processes get 32 GB of memory, without swap, and one that passes it is killed.
 The lock ends with the command, and background processes the command leaves don't keep it.
@@ -169,11 +169,11 @@ fi
 # The periods, the pacing and the pressure file can be set for the tests.
 batch_every=$((${WORKFLOW_LOCK_BATCH_EVERY:-1200} * 100))
 batch_length=$((${WORKFLOW_LOCK_BATCH_SECONDS:-600} * 100))
-pace_free=${WORKFLOW_LOCK_PACE_FREE:-4}
+pace_free=${WORKFLOW_LOCK_PACE_FREE:-6}
 pace_apart=$((${WORKFLOW_LOCK_PACE_SECONDS:-10} * 100))
-pace_pressure=${WORKFLOW_LOCK_PACE_PRESSURE:-40}
+pace_pressure=${WORKFLOW_LOCK_PACE_PRESSURE:-60}
 pace_longest=$((${WORKFLOW_LOCK_PACE_LONGEST:-600} * 100))
-pace_late=$((${WORKFLOW_LOCK_PACE_LATE_SECONDS:-180} * 100))
+pace_late=$((${WORKFLOW_LOCK_PACE_LATE_SECONDS:-60} * 100))
 pressure_file=${WORKFLOW_LOCK_PRESSURE_FILE:-/proc/pressure/cpu}
 
 describe_self() {

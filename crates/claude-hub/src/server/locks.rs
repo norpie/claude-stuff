@@ -99,7 +99,7 @@ enum Kind {
 
 /// `lock.sh`'s figures: the builds that start freely, how long a batch of runs that take the machine
 /// alone goes on, and how long after one the next is due. Times are centiseconds of uptime.
-const FREE_BUILDS: usize = 4;
+const FREE_BUILDS: usize = 6;
 const BATCH_LENGTH: u64 = 600 * 100;
 const BATCH_EVERY: u64 = 1200 * 100;
 
@@ -1161,20 +1161,20 @@ mod tests {
     }
 
     #[test]
-    fn four_builds_start_together_and_further_ones_one_at_a_time() {
+    fn six_builds_start_together_and_further_ones_one_at_a_time() {
         let mut kids = Children(vec![]);
-        let (dir, p) = queue(&mut kids, &["build"; 7]);
+        let (dir, p) = queue(&mut kids, &["build"; 9]);
         let places: Vec<(u32, bool)> = order(dir.path()).iter().map(|w| (w.1, w.2)).collect();
-        let free = [(1, true); 4];
-        let paced = [(5, false), (6, false), (7, false)];
+        let free = [(1, true); 6];
+        let paced = [(7, false), (8, false), (9, false)];
         assert_eq!(places, [&free[..], &paced[..]].concat());
         assert_eq!(started(dir.path()), p);
 
         let (dir, p) = queue(&mut kids, &["build"; 2]);
         let d = dir.path();
-        for running in 1..=5 {
+        for running in 1..=7 {
             running_build(d, kids.spawn());
-            if running >= 3 {
+            if running >= 5 {
                 let apart = [(p[0], 1, false), (p[1], 2, false)];
                 assert_eq!(order(d), apart, "{running} running");
             }
@@ -1206,7 +1206,7 @@ mod tests {
         let (build, old_build) = (kids.spawn(), kids.spawn());
         new_ticket(d, 1, build, "build");
         ticket(d, "machine", 1, 2, old_build, "build", T);
-        for _ in 0..4 {
+        for _ in 0..FREE_BUILDS {
             running_build(d, kids.spawn());
         }
         assert_eq!(started(d), [old_build, build], "old copies don't pace");

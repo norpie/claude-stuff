@@ -984,58 +984,58 @@ start q --quiet
 running q
 line_up --build -- b1 b2 b3 b4 b5 b6 b7 b8 b9 b10
 go q
-eventually "four builds start" served 5
+eventually "six builds start" served 7
 sleep 6
-[[ $(tail -n +2 "$tmp/order" | sort | paste -sd ' ') == 'b1 b2 b3 b4' ]] ||
+[[ $(tail -n +2 "$tmp/order" | sort | paste -sd ' ') == 'b1 b2 b3 b4 b5 b6' ]] ||
     fail "at high pressure these started: $(paste -sd ' ' "$tmp/order")"
-eventually "b5 says what it waits for" says b5 \
-    '(1st build in line); 4 builds run, and more start one at a time while CPU pressure (83% over 10 s, 83% over 60 s) is under 40%'
+eventually "b7 says what it waits for" says b7 \
+    '(1st build in line); 6 builds run, and more start one at a time while CPU pressure (83% over 10 s, 83% over 60 s) is under 60%'
 says b10 'build in line)' || fail "b10 doesn't say its place"
-ok "of ten builds behind a quiet run, four start at high pressure"
+ok "of ten builds behind a quiet run, six start at high pressure"
 
 read -r since _ </proc/uptime
 echo "$since" >"$tmp/since"
 pressure 10.00
-for name in b5 b6 b7 b8 b9 b10; do running "$name"; done
-paced "$(centiseconds "$tmp/since")" 5 b5 b6 b7 b8 b9 b10
+for name in b7 b8 b9 b10; do running "$name"; done
+paced "$(centiseconds "$tmp/since")" 5 b7 b8 b9 b10
 let_all_go b1 b2 b3 b4 b5 b6 b7 b8 b9 b10
 ended q b1 b2 b3 b4 b5 b6 b7 b8 b9 b10
 ok "at low pressure the rest start in order, apart"
 
 new_case
 pressure 90.00
-for name in b1 b2 b3 b4; do
+for name in b1 b2 b3 b4 b5 b6; do
     start "$name" --build
     running "$name"
 done
-line_up --build -- b5 b6 b7
+line_up --build -- b7 b8 b9
 sleep 6
-! started b5 || fail "a fifth build started at high pressure"
+! started b7 || fail "a seventh build started at high pressure"
 read -r since _ </proc/uptime
 echo "$since" >"$tmp/since"
 pressure 0.00
-for name in b5 b6 b7; do running "$name"; done
-paced "$(centiseconds "$tmp/since")" 5 b5 b6 b7
-let_all_go b1 b2 b3 b4 b5 b6 b7
-ended b1 b2 b3 b4 b5 b6 b7
-ok "with no quiet run about, builds past the fourth wait and then start apart"
+for name in b7 b8 b9; do running "$name"; done
+paced "$(centiseconds "$tmp/since")" 5 b7 b8 b9
+let_all_go b1 b2 b3 b4 b5 b6 b7 b8 b9
+ended b1 b2 b3 b4 b5 b6 b7 b8 b9
+ok "with no quiet run about, builds past the sixth wait and then start apart"
 
 # The late spacing has to fit the queueing of six builds, so that all are held too long before the first may go.
 new_case
 pressure 5.00 60.00
-for name in b1 b2 b3 b4; do
+for name in b1 b2 b3 b4 b5 b6; do
     start "$name" --build
     running "$name"
 done
-start b5 --build
-waits b5
-eventually "b5 names both figures" says b5 '(5% over 10 s, 60% over 60 s) is under 40%'
+start b7 --build
+waits b7
+eventually "b7 names both figures" says b7 '(5% over 10 s, 60% over 60 s) is under 60%'
 sleep 6
-! started b5 || fail "a fifth build started with the 60 s figure high"
+! started b7 || fail "a seventh build started with the 60 s figure high"
 pressure 5.00 10.00
-running b5
-let_all_go b1 b2 b3 b4 b5
-ended b1 b2 b3 b4 b5
+running b7
+let_all_go b1 b2 b3 b4 b5 b6 b7
+ended b1 b2 b3 b4 b5 b6 b7
 ok "a build waits while either pressure figure is high"
 
 export WORKFLOW_LOCK_PACE_FREE=1 WORKFLOW_LOCK_PACE_LONGEST=3 WORKFLOW_LOCK_PACE_LATE_SECONDS=15

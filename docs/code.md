@@ -224,7 +224,7 @@
     tickets (`<base>.<class><12-digit seq>.ticket`, 8 lines, in name order, `--first` class `0` first) with `place`
     from 1 (`first` for class `0`; `ticket_order`), the machine's in the order `lock.sh` will start them (`machine_order`,
     from the tickets, the holders and `machine.state`: quiet and load runs before builds only in a batch or when one is
-    due; builds that start at once share a place and get `together`, 4 at most with those running), then, with no place, the `.waiter` and gate/`.first` holders of pids with no ticket (copies of
+    due; builds that start at once share a place and get `together`, 6 at most with those running), then, with no place, the `.waiter` and gate/`.first` holders of pids with no ticket (copies of
     `workflow-lock` without the queue) by start; each pid once, none while it holds the lock. The three `LockRun`
     fields are serde-default (older hubs' messages parse); `protocol::ordinal` gives `1st`, `2nd`. A record
     whose pid's start ticks don't match is ignored, never deleted; `since_ms` is line 7, else the file's mtime.
@@ -774,9 +774,9 @@
   it stops a run and its child processes at a time limit (20 min for `--build`, 60 otherwise, `--limit` to change);
   `take_machine` and `machine_state` decide the turns for the machine. While builds run or wait, `--quiet` and `--load` runs
   let them go first until 20 min after the last such run ended, then run back to back for up to 10 min of starts
-  (`find_joining`: also those about to come from a resource's queue); beyond 4 running builds, the next in line starts 10 s
-  or more after the last and while `some avg10` and `avg60` in `/proc/pressure/cpu` are under 40 (`pace_allows`), or, after
-  10 min of waiting on that, 3 min after the last. The times are in `machine.state`; the `WORKFLOW_LOCK_*` variables change the figures for tests;
+  (`find_joining`: also those about to come from a resource's queue); beyond 6 running builds, the next in line starts 10 s
+  or more after the last and while `some avg10` and `avg60` in `/proc/pressure/cpu` are under 60 (`pace_allows`), or, after
+  10 min of waiting on that, 1 min after the last. The times are in `machine.state`; the `WORKFLOW_LOCK_*` variables change the figures for tests;
   `lock-test.sh` checks it and runs in the nix build, except for `--load`, which needs systemd. A change to the turns or
   their figures also needs `machine_order` in the hub's `locks.rs`. `workflow-checkin` reports a wait for a lock from 10 min,
   or 30 for a quiet or load run's wait for the machine.
