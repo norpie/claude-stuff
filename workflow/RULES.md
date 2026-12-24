@@ -112,13 +112,13 @@ the user asks for planned work in it, `workflow-notes init` makes its notes fold
 - **Builds and tests run through `workflow-lock --build`**, one-off ones too, so that a timing run can have the
   machine to itself. Start a long-running program (an app, a server) outside it. (12-06: a build in one repo
   spoiled another's timed benchmarks.)
-- **Timing runs** use `--quiet`. Every build waits meanwhile, so use it only when the result is a time.
+- **Timing runs** use `--quiet`. Every build waits meanwhile, so use it only when the result is a time. A repo merges
+  its timing runs into one quiet hold, at most one an hour. (inference, 12-24: three separate ones held up 30 builds.)
 - **Deliberate load** (busy loops, disk writers, stress runs) goes through `--load`, which stops it after 3
   minutes. A session slowed by another's load messages that lead. (claude, 12-10: a stress test took the load to
   378 and cost another repo's worker 40 minutes.)
 - **Something two sessions can't use at once** (a device, a database, a fixed port) goes through `--need <name>`, with
-  the name in `~/.claude/workflow/resources.toml`. Run the status command `AGENTS.md` gives first: the user may be on
-  it.
+  the name in `~/.claude/workflow/resources.toml`. Run `AGENTS.md`'s status command first: the user may be on it.
 - **Give the lock back between runs**: size a run to what it has to show, and release the lock while reading
   results or waiting on a timer. Agree a hold of more than about 10 minutes with the lead first. (claude, 12-04:
   one worker held the shared device for half an hour while two others waited.)
