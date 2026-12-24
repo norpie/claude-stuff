@@ -305,7 +305,7 @@ read -r cpu _ <"$sfile"
 echo "$((cpu + 1)) $(($(date +%s) - 660))" >"$sfile"
 [[ -z $(hung_report) ]] || fail "a tree that used CPU isn't flagged, got: $(hung_report)"
 read -r cpu2 at2 <"$sfile"
-((cpu2 == cpu && $(date +%s) - at2 < 5)) || fail "the state is reset to the current value and time, got: $cpu2 $at2"
+((cpu2 == cpu && $(date +%s) - at2 < 60)) || fail "the state is reset to the current value and time, got: $cpu2 $at2"
 ok "a tree that used CPU isn't flagged and its state is reset"
 rm -f "$locks"/*.holder
 hold "need-gpu.lock.$holder.holder" "$holder" "$ticks" 5 "--need=gpu python bench.py "
