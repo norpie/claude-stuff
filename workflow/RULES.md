@@ -117,9 +117,9 @@ the user asks for planned work in it, `workflow-notes init` makes its notes fold
   378 and cost another repo's worker 40 minutes.)
 - **Something two sessions can't use at once** (a device, a database, a fixed port) goes through `--need <name>`, with
   the name in `~/.claude/workflow/resources.toml`. Run `AGENTS.md`'s status command first: the user may be on it.
-- **A program that may use much memory** (a benchmark, a model load) and runs outside the lock gets its own limit:
-  `systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 <command>`, or a higher figure if it needs one.
-  (constellation, 12-24: one grew to 49 GB and ended its lead.)
+- **Memory**: a run through the lock gets 32 GB and is killed past it; one that needs more takes `--memory-limit <GB>`.
+  A heavy program outside it (a benchmark, a model load) gets `systemd-run --user --scope -p MemoryMax=16G -p
+  MemorySwapMax=0 <command>`, or a higher figure. (constellation, 12-24: one grew to 49 GB and ended its lead.)
 - **Give the lock back between runs**: size a run to what it has to show, and release the lock while reading
   results or waiting on a timer. Agree a hold of over 10 minutes with the lead first. (claude, 12-04: one took 30.)
 - Follow only your own runs' results, so other sessions' runs don't wake you.
