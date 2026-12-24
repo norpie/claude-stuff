@@ -10,9 +10,7 @@ export HOME=$tmp/home XDG_STATE_HOME=$tmp/state T=$tmp GIT_CONFIG_NOSYSTEM=1 GIT
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE XDG_CONFIG_HOME CLAUDE_PID CLAUDE_CODE_SESSION_ID
 export XDG_RUNTIME_DIR=$tmp/run WORKFLOW_LAND_WAIT_SECONDS=0 WORKFLOW_LAND_POLL_SECONDS=0.1
 mkdir "$HOME" "$XDG_RUNTIME_DIR"
-git config --global user.name test
-git config --global user.email test@example.invalid
-git config --global init.defaultBranch main
+printf '[user]\n\tname = test\n\temail = test@example.org\n[init]\n\tdefaultBranch = main\n' >"$GIT_CONFIG_GLOBAL"
 
 finish() {
     local pids
@@ -695,6 +693,37 @@ echo x >"$wt/new"
 out=$("$land" one 2>&1 | tail -n 1) || true
 [[ $out =~ ^workflow-land:\ NOT\ LANDED\ one\ \(exit\ 3\) ]] || fail "tail -n 1 doesn't show the verdict of a refusal: $out"
 ok "the verdict is the last line, also through tail"
+
+new_repo
+change "$repo" notes
+GIT_AUTHOR_EMAIL=t@example.invalid change "$wt" bad
+GIT_AUTHOR_EMAIL=u@example.invalid change "$wt" worse
+refused 8 "the first [0-9a-f]{9}, whose author is t@example.invalid" one
+verdict "NOT LANDED one \\(exit 8\\): commits with a test's email: 2, .*"
+[[ $(checks) == 0 ]] || fail "a branch with a test's author was checked"
+new_repo
+GIT_COMMITTER_EMAIL=T@EXAMPLE.INVALID change "$wt" bad
+bad=$(at one)
+refused 8 "1, the first ${bad:0:9}, whose committer is T@EXAMPLE.INVALID" one
+[[ $(checks) == 0 ]] || fail "a branch with a test's committer was checked"
+(cd "$wt" && refused 8 'whose committer is' --check)
+(cd "$wt" && exits 8 --check)
+verdict "CHECK FAILED \\(exit 8\\): commits with a test's email: .*"
+[[ $(checks) == 0 ]] || fail "--check ran the check on a test's commit"
+change "$repo" notes
+exits 0 one
+landed one
+ok "commits with a test's email are refused, unless the rebase writes a new committer"
+
+new_repo
+GIT_AUTHOR_EMAIL=t@example.invalid change "$repo" notes
+add_branch two
+(cd "$repo/.claude/worktrees/two" && exits 0 --check)
+exits 0 two
+landed two
+exits 0 one
+landed one
+ok "a test's email on a commit already in main doesn't matter"
 
 [[ -z $(find "$tmp/state" -name '.*' -type f) ]] || fail "temporary records left"
 cd "$tmp"

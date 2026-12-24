@@ -13,6 +13,9 @@ Landing rebases the branch onto main in its own worktree, runs scripts/check the
 tested commit, and removes the worktree and the branch. --check runs scripts/check on the commit and records
 that it passed, and a landing then checks only what has changed since.
 
+Neither runs the check when a commit not yet in main has an author or committer email ending in .invalid, as a
+test's does. A landing looks after its rebase, which writes the committer anew on the commits it rewrites.
+
 A landing keeps its place in workflow-lock's queue: the builds of its check go before builds that queued after
 it started.
 
@@ -34,6 +37,7 @@ Exit codes:
   5         the rebase conflicts
   6         scripts/check failed
   7         main moved twice during the check
+  8         a commit to land or check has a .invalid email
   130, 143  stopped by SIGINT or SIGTERM
 
 main changes only with exit code 0. A rebase whose check didn't pass is undone, so the branch is as it was. When
@@ -180,6 +184,24 @@ known_good() { # <commit>
     git -C "$main" merge-base main "$1"
 }
 
+# Sets `tainted` to why the commits can't go to main, or to nothing.
+find_test_identity() { # <worktree> <range>
+    local list sha author committer count=0 first=''
+    tainted=''
+    list=$(git -C "$1" log --reverse --topo-order --format='%H%x1f%ae%x1f%ce' "$2" --)
+    while IFS=$'\x1f' read -r sha author committer; do
+        if [[ ${author,,} == *.invalid ]]; then
+            : "${first:=$(short "$sha"), whose author is $author}"
+        elif [[ ${committer,,} == *.invalid ]]; then
+            : "${first:=$(short "$sha"), whose committer is $committer}"
+        else
+            continue
+        fi
+        count=$((count + 1))
+    done <<<"$list"
+    ((count == 0)) || tainted="commits with a test's email: $count, the first $first"
+}
+
 # Runs scripts/check in <worktree> on <commit>, which is checked out there. Returns 1 if it failed or was stopped.
 run_check() { # <worktree> <commit> <known good commit> <name for the log>
     local status=0 failing
@@ -240,6 +262,8 @@ check_here() {
     if git merge-base --is-ancestor "$commit" main; then
         finish 0 "nothing to check: $(short "$commit") is in main" "$commit"
     fi
+    find_test_identity "$worktree" "main..$commit"
+    [[ -z $tainted ]] || finish 8 "$tainted"
     good=$(known_good "$commit")
     run_check "$worktree" "$commit" "$good" "$name" || {
         stop_if_signalled
@@ -487,6 +511,11 @@ land() {
         if [[ -n $signalled ]]; then
             undo_rebase "$before" "$tested"
             stop_if_signalled
+        fi
+        find_test_identity "$worktree" "$base..$tested"
+        if [[ -n $tainted ]]; then
+            undo_rebase "$before" "$tested"
+            finish 8 "$tainted"
         fi
         if [[ ! -x $worktree/scripts/check ]]; then
             undo_rebase "$before" "$tested"
