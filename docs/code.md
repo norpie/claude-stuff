@@ -217,8 +217,9 @@
     (`LocksConfig`, `default_dir`; key `locks_dir`) as `ServerMsg::Locks(LocksInfo)`: `LockResource`s (`machine` first,
     then each `need-<x>`) with holders and waiters, and `LandingRun`s (`land.<pid>.run`). Waiters: first the queue's
     tickets (`<base>.<class><12-digit seq>.ticket`, 8 lines, in name order, `--first` class `0` first) with `place`
-    from 1 (`place_queue`: consecutive `build` tickets share the first one's place and get `together`; `first` for
-    class `0`), then, with no place, the `.waiter` and gate/`.first` holders of pids with no ticket (copies of
+    from 1 (`first` for class `0`; `ticket_order`), the machine's in the order `lock.sh` will start them (`machine_order`,
+    from the tickets, the holders and `machine.state`: quiet and load runs before builds only in a batch or when one is
+    due; builds that start at once share a place and get `together`, 4 at most with those running), then, with no place, the `.waiter` and gate/`.first` holders of pids with no ticket (copies of
     `workflow-lock` without the queue) by start; each pid once, none while it holds the lock. The three `LockRun`
     fields are serde-default (older hubs' messages parse); `protocol::ordinal` gives `1st`, `2nd`. A record
     whose pid's start ticks don't match is ignored, never deleted; `since_ms` is line 7, else the file's mtime.
@@ -769,7 +770,9 @@
   (`find_joining`: also those about to come from a resource's queue); beyond 4 running builds, the next in line starts 10 s
   or more after the last and while `some avg10` and `avg60` in `/proc/pressure/cpu` are under 40 (`pace_allows`), or, after
   10 min of waiting on that, 3 min after the last. The times are in `machine.state`; the `WORKFLOW_LOCK_*` variables change the figures for tests;
-  `lock-test.sh` checks it and runs in the nix build, except for `--load`, which needs systemd.
+  `lock-test.sh` checks it and runs in the nix build, except for `--load`, which needs systemd. A change to the turns or
+  their figures also needs `machine_order` in the hub's `locks.rs`. `workflow-checkin` reports a wait for a lock from 10 min,
+  or 30 for a quiet or load run's wait for the machine.
   `workflow-land` (`land.sh`, checked by `land-test.sh` in the same build) lands a branch; its logs and the commits
   that passed are in `$XDG_STATE_HOME/workflow-land/<repo>-<hash of its path>/`.
   `workflow-watch` (`watch.sh`, checked by `watch-test.sh`) is a worker's watch on its coder: it exits when the coder
