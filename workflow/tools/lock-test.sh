@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Checks workflow-lock against a runtime directory and resource list of its own, never the real locks.
-# Usage: lock-test.sh <workflow-lock> [load]. `load` runs only the check of --load, which needs a systemd user
-# session and keeps two cores busy for a few seconds. OLD_LOCK may name an earlier version of the script, whose
-# runs are then mixed with those of this one.
+# Usage: lock-test.sh <workflow-lock> [load|memory]. `load` runs only the check of --load, which needs a systemd
+# user session and keeps two cores busy for a few seconds. `memory` runs only the checks of the memory limit, which
+# need one too and write 768 MB under the temporary directory. OLD_LOCK may name an earlier version of the script,
+# whose runs are then mixed with those of this one.
 # shellcheck disable=SC2016,SC2329
 set -euo pipefail
 
@@ -13,12 +14,28 @@ real_runtime=${XDG_RUNTIME_DIR-}
 export XDG_RUNTIME_DIR=$tmp/run WORKFLOW_RESOURCES=$tmp/resources.toml HOME=$tmp/home T=$tmp
 unset WORKFLOW_LOCKS RESOURCE_LOCKED CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_LOCK_LOAD_SECONDS \
     WORKFLOW_LOCK_LIMIT_SECONDS WORKFLOW_LOCK_BATCH_EVERY WORKFLOW_LOCK_BATCH_SECONDS WORKFLOW_LOCK_PACE_FREE \
-    WORKFLOW_LOCK_PACE_SECONDS WORKFLOW_LOCK_PACE_PRESSURE WORKFLOW_LOCK_PACE_LONGEST WORKFLOW_LOCK_PACE_LATE_SECONDS
+    WORKFLOW_LOCK_PACE_SECONDS WORKFLOW_LOCK_PACE_PRESSURE WORKFLOW_LOCK_PACE_LONGEST WORKFLOW_LOCK_PACE_LATE_SECONDS \
+    WORKFLOW_LOCK_MEMORY_MB
 # No pacing until a case asks for it: the machine's own pressure must not decide what starts.
 export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure
 mkdir "$tmp/run" "$tmp/home"
 printf '[%s]\ndescription = "x"\n' alpha beta >"$WORKFLOW_RESOURCES"
 cd "$tmp"
+
+# The pids of the locks that may have made a unit, and the service the `memory` part starts.
+: >"$tmp/pids"
+parent=''
+units_of() { # <lock pid>
+    systemctl --user list-units --all --plain --no-legend "workflow-run-$1-*" "workflow-load-$1-*"
+}
+stop_units() {
+    local pid
+    [[ -z $parent ]] || systemctl --user stop "$parent" 2>/dev/null || true
+    for pid in $(<"$tmp/pids"); do
+        systemctl --user stop "workflow-run-$pid-*.scope" "workflow-load-$pid-*.scope" 2>/dev/null || true
+        systemctl --user reset-failed "workflow-run-$pid-*.scope" "workflow-load-$pid-*.scope" 2>/dev/null || true
+    done
+}
 
 finish() {
     local pids
@@ -26,6 +43,7 @@ finish() {
     # shellcheck disable=SC2086
     [[ -z $pids ]] || kill -KILL $pids 2>/dev/null || true
     touch "$tmp/stop"
+    stop_units
     sleep 0.2
     rm -rf -- "${tmp:?}"
 }
@@ -120,9 +138,11 @@ order() {
     [[ $got == "$*" ]] || fail "order was $got, not $*"
 }
 
+# systemd-run and systemctl find the user's manager through the runtime directory.
+link_systemd() { ln -s "$real_runtime/systemd" "$real_runtime/bus" "$tmp/run/"; }
+
 if [[ ${2-} == load ]]; then
-    # systemd-run and systemctl find the user's manager through the runtime directory.
-    ln -s "$real_runtime/systemd" "$real_runtime/bus" "$tmp/run/"
+    link_systemd
     # `timeout` gives each loop a process group of its own, which is how loops once outlived their script.
     cat >"$tmp/load" <<'EOF'
 #!/bin/sh
@@ -162,6 +182,194 @@ EOF
     kill -KILL "$holder" 2>/dev/null || true
     eventually "the loops end" none_left
     ok "a load stopped the way a Bash call is (SIGTERM, then SIGKILL) leaves nothing"
+    exit 0
+fi
+
+if [[ ${2-} == memory ]]; then
+    link_systemd
+    export LOCK=$lock WORKFLOW_LOCK_MEMORY_MB=300
+    # Runs the lock as a job, to know its pid and with it the names of its units.
+    locked() {
+        local run got=0
+        env --default-signal=INT "$lock" "$@" <&0 &
+        run=$!
+        echo "$run" >>"$tmp/pids"
+        wait "$run" || got=$?
+        return "$got"
+    }
+    no_units() { # <lock pid>
+        local units
+        units=$(units_of "$1") && [[ -z $units ]]
+    }
+    passed() { # <what>
+        local run
+        for run in $(<"$tmp/pids"); do eventually "the units of lock $run are gone" no_units "$run"; done
+        ok "$1"
+    }
+    cgroup='sed -n s/^0:://p /proc/self/cgroup'
+    limit_of="cat /sys/fs/cgroup\$($cgroup)/memory.max"
+
+    # The allocation ends at 600 MB, so that a run without its limit can't fill the machine.
+    cat >"$tmp/hog" <<'EOF'
+#!/bin/sh
+sleep 300 </dev/null >/dev/null 2>&1 &
+echo $! >"$T/child.pid"
+head -c 600000000 /dev/zero | tail >/dev/null
+EOF
+    chmod +x "$tmp/hog"
+    said='workflow-lock: killed at its memory limit of 300 MB; one that needs more takes --memory-limit <GB>'
+    for options in --build --quiet "--need alpha" --load; do
+        rm -f "$tmp/child.pid"
+        # shellcheck disable=SC2086
+        exits 137 locked $options "$tmp/hog"
+        grep -qxF "$said" "$tmp/exits.err" || fail "$options: no message: $(<"$tmp/exits.err")"
+        eventually "$options: the background child is killed" gone "$(<"$tmp/child.pid")"
+        passed "$options: a run past its limit is killed whole, and says why"
+    done
+
+    WORKFLOW_LOCK_MEMORY_MB=256 exits 0 locked --build sh -c \
+        'head -c 805306368 /dev/zero >"$T/big" && cat "$T/big" >/dev/null'
+    [[ $(stat -c %s "$tmp/big") == 805306368 ]] || fail "the file wasn't written"
+    rm -- "$tmp/big"
+    passed "writing and reading files of three times the limit isn't killed"
+
+    exits 0 locked --build sh -c "cat /sys/fs/cgroup\$($cgroup)/memory.swap.max; $limit_of"
+    [[ $(paste -sd ' ' "$tmp/exits.out") == "0 $((300 << 20))" ]] || fail "swap and limit: $(<"$tmp/exits.out")"
+    passed "a run has its limit and no swap"
+
+    exits 0 locked --need alpha sh -c "$cgroup >\"\$T/outer\"
+        \"\$LOCK\" --memory-limit 1 --build sh -c '$cgroup >\"\$T/inner\"'"
+    [[ $(<"$tmp/outer") == */workflow-run-*.scope && $(<"$tmp/inner") == "$(<"$tmp/outer")" ]] ||
+        fail "a nested run has the cgroup $(<"$tmp/inner"), the outer one $(<"$tmp/outer")"
+    grep -q 'whose memory limit holds instead of --memory-limit' "$tmp/exits.err" ||
+        fail "a nested --memory-limit says nothing"
+    passed "a nested run stays in the outer run's scope, and its --memory-limit says so"
+
+    exits 0 locked --need alpha sh -c "WORKFLOW_LOCK_MEMORY_MB=400 \"\$LOCK\" --load sh -c '$cgroup; $limit_of'"
+    [[ $(head -n 1 "$tmp/exits.out") == */workflow-load-*.scope ]] || fail "a nested load has no scope"
+    inner=$(head -n 1 "$tmp/exits.out")
+    inner=${inner##*/workflow-load-}
+    echo "${inner%%-*}" >>"$tmp/pids"
+    [[ $(tail -n 1 "$tmp/exits.out") == $((300 << 20)) ]] || fail "a nested load's limit is $(tail -n 1 "$tmp/exits.out")"
+    WORKFLOW_LOCK_MEMORY_MB='' exits 0 locked --need alpha --memory-limit 1 sh -c \
+        "WORKFLOW_LOCK_MEMORY_MB=400 \"\$LOCK\" --load sh -c '$cgroup; $limit_of'"
+    [[ $(tail -n 1 "$tmp/exits.out") == $((400 << 20)) ]] || fail "a smaller nested load got $(tail -n 1 "$tmp/exits.out")"
+    inner=$(head -n 1 "$tmp/exits.out")
+    inner=${inner##*/workflow-load-}
+    echo "${inner%%-*}" >>"$tmp/pids"
+    passed "a nested load gets the smaller of its limit and the outer one"
+
+    WORKFLOW_LOCK_MEMORY_MB='' exits 0 locked --build --memory-limit 1 sh -c "$limit_of"
+    [[ $(<"$tmp/exits.out") == $((1 << 30)) ]] || fail "--memory-limit 1 gave $(<"$tmp/exits.out")"
+    passed "--memory-limit 1 is 1 GB"
+
+    : >"$tmp/ran"
+    exits 7 locked --build sh -c 'echo ran >>"$T/ran"; exit 7'
+    [[ $(wc -l <"$tmp/ran") == 1 ]] || fail "a command that fails ran $(wc -l <"$tmp/ran") times"
+    ! grep -q '^workflow-lock:' "$tmp/exits.err" || fail "exit 7 comes with a message"
+    exits 127 locked --build no-such-command
+    ! grep -q '^workflow-lock:' "$tmp/exits.err" || fail "exit 127 comes with a message"
+    exits 137 locked --build sh -c 'kill -KILL $$'
+    ! grep -q '^workflow-lock:' "$tmp/exits.err" || fail "a command killed by another comes with a message"
+    [[ $(echo text | locked --build cat) == text ]] || fail "stdin doesn't reach the command"
+    passed "exit codes and stdin pass through, with no message"
+
+    [[ $(locked --build printf '%s\n' '$$' '${HOME}') == $'$$\n${HOME}' ]] || fail "an argument with \$ is changed"
+    passed "\$\$ and \${HOME} in an argument arrive as written"
+
+    # WORKFLOW_LOCKS names the lock's own process.
+    environment() { locked --build env -0 | sort -z | grep -zvE '^(INVOCATION_ID|WORKFLOW_LOCKS)='; }
+    environment >"$tmp/with"
+    rm "$tmp/run/systemd"
+    environment >"$tmp/without"
+    ln -s "$real_runtime/systemd" "$tmp/run/"
+    cmp -s "$tmp/with" "$tmp/without" ||
+        fail "the environment differs: $(diff <(tr '\0' '\n' <"$tmp/without") <(tr '\0' '\n' <"$tmp/with"))"
+    passed "the environment is that of a run without a scope"
+
+    cat >"$tmp/trapping" <<'EOF'
+#!/bin/sh
+trap 'echo INT >"$T/got"; exit 41' INT
+trap 'echo TERM >"$T/got"; exit 42' TERM
+echo $$ >"$T/trapping.pid"
+while [ ! -e "$T/stop" ]; do sleep 0.05; done
+EOF
+    chmod +x "$tmp/trapping"
+    for case in INT:41 TERM:42; do
+        rm -f "$tmp/trapping.pid" "$tmp/got"
+        env --default-signal=INT "$lock" --quiet "$tmp/trapping" &
+        holder=$!
+        echo "$holder" >>"$tmp/pids"
+        eventually "the command runs" test -s "$tmp/trapping.pid"
+        kill -s "${case%:*}" "$holder"
+        eventually "${case%:*} ends the command" gone "$holder"
+        got=0
+        wait "$holder" || got=$?
+        [[ $got == "${case#*:}" && $(<"$tmp/got") == "${case%:*}" ]] || fail "${case%:*} gave exit $got"
+    done
+    passed "SIGINT and SIGTERM reach the command, and its exit code comes back"
+
+    new_case
+    start killed --build
+    echo "${pid[killed]}" >>"$tmp/pids"
+    running killed
+    kill -KILL "${pid[killed]}"
+    wait "${pid[killed]}" 2>/dev/null || true
+    eventually "the killed lock's command ends" gone "$(<"$tmp/killed.pid")"
+    rm -f -- "$tmp"/run/workflow-locks/*."${pid[killed]}".holder
+    passed "a killed lock ends its command"
+
+    exits 0 locked --build sh -c 'sleep 60 </dev/null >/dev/null 2>&1 & echo $! >"$T/daemon.pid"'
+    daemon=$(<"$tmp/daemon.pid")
+    run=$(tail -n 1 "$tmp/pids")
+    kill -0 "$daemon" || fail "a background process ends with its run"
+    [[ $(units_of "$run") == *workflow-run-"$run"-* ]] || fail "the background process has left its scope"
+    exits 0 timeout 20 "$lock" --quiet true
+    kill "$daemon"
+    passed "a background process outlives its run, without keeping the lock"
+
+    rm -f "$tmp/child.pid"
+    WORKFLOW_LOCK_LIMIT_SECONDS=5 exits 124 locked --build sh -c \
+        'sh -c "trap \"\" TERM; echo \$\$ >\"$T/child.pid\"; while [ ! -e \"$T/stop\" ]; do sleep 0.05; done" & wait'
+    grep -q 'stopped at its limit of 5 s' "$tmp/exits.err" || fail "the time limit isn't reported"
+    eventually "a child that ignores SIGTERM ends" gone "$(<"$tmp/child.pid")"
+    passed "the time limit ends a child that ignores SIGTERM"
+
+    mkdir "$tmp/fake"
+    printf '#!/bin/sh\necho called >>"$T/calls"\nexit 1\n' >"$tmp/fake/systemd-run"
+    chmod +x "$tmp/fake/systemd-run"
+    : >"$tmp/ran"
+    : >"$tmp/calls"
+    PATH=$tmp/fake:$PATH exits 5 locked --build sh -c 'echo ran >>"$T/ran"; exit 5'
+    [[ $(wc -l <"$tmp/ran") == 1 && $(wc -l <"$tmp/calls") == 1 ]] ||
+        fail "the command ran $(wc -l <"$tmp/ran") times after $(wc -l <"$tmp/calls") of systemd-run"
+    grep -q 'systemd-run failed; running the command without a memory limit' "$tmp/exits.err" ||
+        fail "a failed systemd-run says nothing"
+    : >"$tmp/ran"
+    PATH=$tmp/fake:$PATH exits 1 locked --load sh -c 'echo ran >>"$T/ran"'
+    [[ ! -s $tmp/ran ]] || fail "a load ran without its scope"
+    passed "when systemd-run fails the command runs once, without a limit, and a load not at all"
+
+    cat >"$tmp/child" <<'EOF'
+#!/bin/sh
+sleep 300 </dev/null >/dev/null 2>&1 &
+echo "$PPID" >>"$T/pids"
+echo $! >"$T/child.pid"
+while [ ! -e "$T/stop" ]; do sleep 0.05; done
+EOF
+    chmod +x "$tmp/child"
+    rm -f "$tmp/child.pid"
+    parent=workflow-lock-test-$$-${tmp##*.}.service
+    systemd-run --user --collect --quiet --unit="$parent" --working-directory="$tmp" --setenv=PATH --setenv=HOME \
+        --setenv=T --setenv=XDG_RUNTIME_DIR --setenv=WORKFLOW_RESOURCES --setenv=WORKFLOW_LOCK_PRESSURE_FILE \
+        --setenv=WORKFLOW_LOCK_MEMORY_MB -- "$(command -v bash)" "$lock" --build "$tmp/child"
+    eventually "the command in the service runs" test -s "$tmp/child.pid"
+    systemctl --user stop "$parent"
+    parent=''
+    # The background child has no death signal from the lock: only the stop of its scope reaches it.
+    eventually "stopping the lock's unit ends the run" gone "$(<"$tmp/child.pid")"
+    passed "stopping the unit the lock runs in stops the run"
+    echo "all passed"
     exit 0
 fi
 
@@ -394,6 +602,20 @@ new_case
 exits 0 timeout 10 "$lock" --quiet true
 kill "$(<"$tmp/daemon.pid")"
 ok "a background process the command leaves doesn't keep the lock"
+
+new_case
+for bad in 0 1000 x 01; do exits 2 "$lock" --build --memory-limit "$bad" true; done
+exits 2 "$lock" --build --memory-limit
+exits 0 "$lock" --build --memory-limit 999 true
+grep -q 'this run has no memory limit' "$tmp/exits.err" || fail "a limit that can't be applied isn't reported"
+exits 0 "$lock" --build true
+[[ ! -s $tmp/exits.err ]] || fail "a run without systemd says: $(<"$tmp/exits.err")"
+exits 0 "$lock" --need alpha "$lock" --memory-limit 2 --build true
+grep -q 'whose memory limit holds' "$tmp/exits.err" || fail "a nested --memory-limit says nothing"
+[[ $("$lock" --need alpha --memory-limit 2 sh -c \
+    'sed -n 6p "$XDG_RUNTIME_DIR"/workflow-locks/need-alpha.lock.*.holder' 2>/dev/null) == '--need=alpha --memory-limit=2 '* ]] ||
+    fail "the record doesn't have --memory-limit after the names"
+ok "without systemd --memory-limit is checked and recorded, and says that there is no limit"
 
 new_case
 # The test binary under cargo is the case: a child that ignores SIGTERM, under a parent that waits for it.
