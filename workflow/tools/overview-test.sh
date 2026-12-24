@@ -91,10 +91,12 @@ pane() { # <pid> <lines above the input box...>
     shift
     printf '%s\n' "$@" "$rule" '❯ is that all?' "$rule" '  -- INSERT -- ⏵⏵ bypass permissions on' '  ● main' >"$tmp/panes/%$pid"
 }
-machine() { # <load> <cpu pressure> <memory GB> <disk GB>
+machine() { # <load> <cpu pressure> <memory GB> <disk GB> [<I/O pressure>]
     echo "$1.50 $1.20 $1.10 3/900 77" >"$tmp/proc/loadavg"
     printf 'some avg10=5.00 avg60=9.00 avg300=%s.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' "$2" \
         >"$tmp/proc/pressure/cpu"
+    printf 'some avg10=7.00 avg60=9.00 avg300=%s.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' "${5:-20}" \
+        >"$tmp/proc/pressure/io"
     printf 'MemTotal: 65000000 kB\nMemAvailable: %s kB\n' $(($3 * 1048576 + 1000)) >"$tmp/proc/meminfo"
     printf 'Avail\n %sG\n' "$4" >"$tmp/answers/df"
 }
@@ -154,7 +156,7 @@ has "slots" "$got" '^  coexist 2 since 10:00, media 1 since 10:00$'
 has "sessions" "$got" '^  media \(/r/media work\): working 0m$'
 has "sessions" "$got" '^  coexist \(/r/coexist work\): only background work 5m$'
 hasnt "the orchestrator itself" "$got" 'orchestrator'
-has "machine" "$got" 'load 50.50 50.20 50.10 on 24 cores, CPU pressure 5% now, 30% over 5 min, 40 GB memory available, 300 GB disk free'
+has "machine" "$got" 'load 50.50 50.20 50.10 on 24 cores, CPU pressure 5% now, 30% over 5 min, I/O pressure 7% now, 20% over 5 min, 40 GB memory available, 300 GB disk free'
 has "landings" "$got" '^landings since 11:00:$'
 has "landings" "$got" '^  coexist 1: 11:40 [0-9a-f]+ feat: landed lately$'
 has "landings since" "$("$overview" --since 08:00)" '^  coexist 2: '
@@ -170,7 +172,7 @@ ok "the whole view, and no news after a look"
 
 # What moves without being news.
 clock 2
-machine 143 79 13 251
+machine 143 79 13 290
 usage 84 2026-03-09T22:59:59.700Z
 commit "$tmp/repos/coexist" 1 "feat: another"
 commit "$WORKFLOW_NOTES_DIR" 1 "docs: second"
@@ -234,13 +236,13 @@ one_new "20 minutes idle" 'idle: media .* for 20m'
 clock 25
 silent "the same idle stretch"
 
-machine 144 79 13 251
+machine 144 79 13 290
 one_new "load over the limit" 'load: 144.20 over 5 min, past the limit of 144'
-machine 100 79 13 251
+machine 100 79 13 290
 silent "load just under the limit again"
-machine 95 79 13 251
+machine 95 79 13 290
 one_new "load back to calm" 'load: 95.20 over 5 min, back from'
-machine 95 80 13 251
+machine 95 80 13 290
 one_new "CPU pressure" 'load: CPU pressure 80%'
 # A shell under session 12's process runs hog. The files process maps count in its VmRSS only.
 process 41 500 bash </dev/null
@@ -255,18 +257,18 @@ ln -s "$HOME/work" "$tmp/proc/40/cwd"
 # A record that another process with this pid left.
 echo '{"pid": 41, "procStart": "999", "name": "stale"}' >"$HOME/.claude/sessions/41.json"
 hog='hog \(pid 40\) with 6 GB, in ~/work, session "/r/media work"'
-machine 95 80 10 251
+machine 95 80 10 290
 silent "10 GB available"
 hasnt "10 GB available, the view" "$("$overview")" 'largest process'
-machine 95 80 9 251
+machine 95 80 9 290
 has "the largest process in the view" "$("$overview")" "^  largest process: $hog\$"
 one_new "memory" "memory: 9 GB available, past the limit of 10; the largest process is $hog\$"
-machine 95 80 13 251
+machine 95 80 13 290
 silent "13 GB after 9"
 hasnt "13 GB, the view" "$("$overview")" 'largest process'
-machine 95 80 14 251
+machine 95 80 14 290
 one_new "memory back" 'memory: 14 GB available, back from past the limit of 10$'
-machine 95 80 7 251
+machine 95 80 7 290
 rm "$tmp/proc/40/cwd"
 has "a folder that can't be read" "$("$overview")" '^  largest process: hog \(pid 40\) with 6 GB, session "/r/media work"$'
 rm "$HOME/.claude/sessions/41.json" "$tmp"/proc/4[012]/status
@@ -274,17 +276,65 @@ got=$("$overview")
 has "no process to name" "$got" '^machine: .* 7 GB memory available'
 hasnt "no process to name" "$got" "largest process|can't be read: "
 one_new "memory with no process to name" 'memory: 7 GB available, past the limit of 10$'
-machine 95 80 7 201
-one_new "a fast fall of the disk" 'disk: 201 GB free, 50 less than at the last look'
-machine 95 80 7 152
-silent "49 GB less"
-machine 95 80 7 149
-"$overview" --new | grep -q 'disk: 149 GB free, past the limit of 150' || fail "disk under its limit"
+machine 95 80 7 279
+one_new "a fast fall of the disk" 'disk: 279 GB free, 11 less than at the last look'
+machine 95 80 7 269
+silent "10 GB less"
 "$overview" --seen >/dev/null
+machine 95 80 7 269 59
+silent "I/O pressure under its limit"
+machine 95 80 7 269 60
+one_new "I/O pressure" 'load: I/O pressure 60% over 5 min, past the limit of 60'
+machine 95 80 7 269 45
+silent "I/O pressure in the calm band"
+machine 95 80 7 269 44
+one_new "I/O pressure back" 'load: I/O pressure 44% over 5 min, back from past the limit of 60'
+machine 95 80 7 259
+"$overview" --seen >/dev/null
+# As a record from before these limits is.
+forget() { sed -i '/^[a-z]*\t\(disk-early\|io\)\t/d' "$XDG_RUNTIME_DIR/workflow-overview/machine"; }
+forget
+silent "a record without the new keys, all fine"
+"$overview" --seen >/dev/null
+silent "the new keys, once recorded"
+forget
+machine 95 80 7 259 60
+one_new "a record without the I/O key, over" 'load: I/O pressure 60% over 5 min, past'
+machine 95 80 7 259
+"$overview" --seen >/dev/null
+machine 95 80 7 250
+silent "disk at its first limit"
+forget
+machine 95 80 7 249
+one_new "a record without the disk key, under" 'disk: 249 GB free, past the limit of 250'
+machine 95 80 7 269
+silent "disk in the first calm band"
+machine 95 80 7 270
+one_new "disk back over its first limit" 'disk: 270 GB free, back from past the limit of 250'
+machine 95 80 7 255
+"$overview" --seen >/dev/null
+machine 95 80 7 249
+one_new "the first disk limit" 'disk: 249 GB free, past the limit of 250'
+machine 95 80 7 152
+"$overview" --seen >/dev/null
+machine 95 80 7 149
+one_new "disk under its second limit" 'disk: 149 GB free, past the limit of 150'
 machine 95 80 7 170
 silent "disk just over its limit"
+machine 95 80 7 179
+silent "disk in the second calm band"
 machine 95 80 7 180
-one_new "disk back" 'disk: 180 GB free, back from'
+one_new "disk back" 'disk: 180 GB free, back from past the limit of 150'
+machine 95 80 7 80
+"$overview" --seen >/dev/null
+machine 95 80 7 75
+silent "disk at its third limit"
+machine 95 80 7 74
+one_new "disk under its third limit" 'disk: 74 GB free, past the limit of 75'
+machine 95 80 7 89
+silent "disk in the third calm band"
+machine 95 80 7 90
+one_new "disk back over its third limit" 'disk: 90 GB free, back from past the limit of 75'
 
 echo active >"$tmp/answers/syncthing.system"
 one_new "syncthing started" 'syncthing: the system service is now active'

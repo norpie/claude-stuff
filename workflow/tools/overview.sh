@@ -18,10 +18,11 @@ Usage: workflow-overview [--since HH:MM]
 
 New is: another holder or number of slots, or another cap; a session that started, ended, shows a prompt, ended
 its turn with a question, or has been idle for 20 minutes; a hung lock holder, a long wait for a lock (as
-workflow-checkin has them), 45 minutes in a hand-made flock queue or in a landing; load, CPU pressure, memory or
-disk crossing a limit, either way, and 50 GB less disk; syncthing starting or stopping; commits on the notes repo's
-remote that aren't here, or here and unpushed for 45 minutes; a weekly limit passing 85, 95 or 100% or resetting;
-a part that can't be read; and 45 minutes without a --seen. Landings are only listed.
+workflow-checkin has them), 45 minutes in a hand-made flock queue or in a landing; load, CPU pressure, I/O pressure,
+memory or disk crossing a limit, either way (I/O pressure at 60% over 5 min; free disk under 250, 150 and 75 GB), and
+over 10 GB less disk; syncthing starting or stopping; commits on the notes repo's remote that aren't here, or here
+and unpushed for 45 minutes; a weekly limit passing 85, 95 or 100% or resetting; a part that can't be read; and 45
+minutes without a --seen. Landings are only listed.
 With under 10 GB of memory available, the largest process is named, with its folder and Claude session.
 
 It changes nothing it looks at. The record is in $XDG_RUNTIME_DIR/workflow-overview.
@@ -46,9 +47,11 @@ queue_minutes=45
 landing_minutes=45
 unpushed_minutes=45
 # These depend on the machine.
-disk_fall_gb=50
+disk_fall_gb=10
 memory_low_gb=10
 memory_calm_gb=14
+disk_low_gb=(250 150 75)
+disk_calm_gb=(270 180 90)
 
 runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 state=$runtime/workflow-overview
@@ -95,6 +98,9 @@ crossing() { # <key> <value> <limit> <calm> <words> [<more, when over>]; a limit
     fi
     if [[ $over == over ]]; then
         fact state "$1" over "$5, past the limit of $3${6-}"
+    elif [[ -z $(seen_value "$1") ]]; then
+        # So that a key the record doesn't have yet isn't news while it is fine.
+        fact record "$1" ok
     else
         fact state "$1" ok "$5, back from past the limit of $3"
     fi
@@ -349,28 +355,31 @@ largest_process() {
 }
 
 part_machine() {
-    local cores one five fifteen cpu10 cpu300 available free before largest='' more=''
+    local cores one five fifteen cpu10 cpu300 io10 io300 available free before largest='' more=''
     cores=$(nproc)
     read -r one five fifteen _ <"$proc/loadavg"
     read -r cpu10 cpu300 < <(sed -nE 's/^some avg10=([0-9]+).* avg300=([0-9]+).*/\1 \2/p' "$proc/pressure/cpu")
+    read -r io10 io300 < <(sed -nE 's/^some avg10=([0-9]+).* avg300=([0-9]+).*/\1 \2/p' "$proc/pressure/io")
     available=$(awk '$1 == "MemAvailable:" { print int($2 / 1048576) }' "$proc/meminfo")
     # The disk of the repos; /home, / and /nix can be one.
     free=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc '0-9')
-    [[ -n $cpu300 && -n $available && -n $free ]]
+    [[ -n $cpu300 && -n $io300 && -n $available && -n $free ]]
     if ((available < memory_low_gb)); then
         largest=$(largest_process) || largest=''
         [[ -z $largest ]] || more="; the largest process is $largest"
     fi
-    echo "machine: load $one $five $fifteen on $cores cores, CPU pressure $cpu10% now, $cpu300% over 5 min, $available GB memory available, $free GB disk free"
+    echo "machine: load $one $five $fifteen on $cores cores, CPU pressure $cpu10% now, $cpu300% over 5 min, I/O pressure $io10% now, $io300% over 5 min, $available GB memory available, $free GB disk free"
     [[ -z $largest ]] || echo "  largest process: $largest"
     crossing load "${five%.*}" $((cores * 6)) $((cores * 4)) "load: $five over 5 min"
     crossing pressure "$cpu300" 80 60 "load: CPU pressure $cpu300% over 5 min"
+    crossing io "$io300" 60 45 "load: I/O pressure $io300% over 5 min"
     crossing memory "$available" "$memory_low_gb" "$memory_calm_gb" "memory: $available GB available" "$more"
-    crossing disk "$free" 150 180 "disk: $free GB free"
-    crossing disk-low "$free" 75 90 "disk: $free GB free"
+    crossing disk-early "$free" "${disk_low_gb[0]}" "${disk_calm_gb[0]}" "disk: $free GB free"
+    crossing disk "$free" "${disk_low_gb[1]}" "${disk_calm_gb[1]}" "disk: $free GB free"
+    crossing disk-low "$free" "${disk_low_gb[2]}" "${disk_calm_gb[2]}" "disk: $free GB free"
     before=$(seen_value disk-free)
     fact record disk-free "$free"
-    if [[ -n $before ]] && ((before - free >= disk_fall_gb)); then
+    if [[ -n $before ]] && ((before - free > disk_fall_gb)); then
         fact alarm disk-fall "$now" "disk: $free GB free, $((before - free)) less than at the last look"
     fi
 }
