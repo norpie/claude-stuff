@@ -798,22 +798,30 @@
   counted by the loop that waits for the command, without the time the machine is suspended. That loop sleeps in `read -t`
   and calls `wait` only once the command's process is gone, because bash forgets a child whose end it collects in the
   moment that a trapped signal interrupts `wait`;
-  each run starts in a scope of its own (`workflow-run-<pid>-<ticks>.scope`, `workflow-load-...` for `--load`) with 32 GB of memory
-  and no swap (`--memory-limit` to change), and is killed whole past it (`report_oom` says so); a run inside another lock stays in the
+  the figures that depend on the machine come from `machine_limits`, with M = MemTotal and T = `nproc --all`: memory per run is M/2
+  rounded up to a multiple of 4 GB, free builds T/4 (at least 1), the builds up to which starts come faster T/2 (at least 2), nix
+  cores T/4 (at least 2) and nix jobs 2, which is 32 GB, 6, 12, 6 and 2 on jupiter's 62 GB and 24 threads; `workflow/machine.toml`
+  (git-ignored, read as `~/.claude/workflow/machine.toml`) sets any of `memory_gb`, `free_builds`, `burst_builds`, `nix_cores` and
+  `nix_jobs`, and a bad line is named on stderr while its default holds;
+  each run starts in a scope of its own (`workflow-run-<pid>-<ticks>.scope`, `workflow-load-...` for `--load`) with that much memory
+  (32 GB on jupiter) and no swap (`--memory-limit` to change; above the machine's memory it warns), and is killed whole past it (`report_oom` says so); a run inside another lock stays in the
   outer scope, and without a user systemd there is no limit; `nix build` compiles in the nix daemon, outside it;
   `take_machine` and `machine_state` decide the turns for the machine. While builds run or wait, `--quiet` and `--load` runs
   let them go first until 20 min after the last such run ended, then run back to back for up to 10 min of starts
   (`find_joining`: also those about to come from a resource's queue). One that has waited 3 min for the running builds (`drain`)
   while a build waits lets the builds start and is due again 10 min later, at most 3 times; after that it waits until it has
-  the machine. Beyond 6 running builds, the next in line starts 10 s
+  the machine. Beyond the free builds (6 on jupiter) running, the next in line starts 10 s
   or more after the last and while `some avg10` and `avg60` in `/proc/pressure/cpu` and `/proc/pressure/io` are under 60 (`pace_allows`), or, after
-  10 min of waiting on that, 1 min after the last. While all four pressure figures are under 30 and fewer than 12 builds run, that
-  spacing is dropped for up to 3 builds started within 10 s (`pressure_calm`).
+  10 min of waiting on that, 1 min after the last. While all four pressure figures are under 30 and fewer builds run than the faster
+  starts go to (12 on jupiter), that spacing is dropped for up to 3 builds started within 10 s (`pressure_calm`). A run that queues
+  for the machine leaves its free builds in `machine.free`, which the hub is to order the waiting builds by.
   A landing's builds queue under the number `land.sh` drew when the landing began (`WORKFLOW_LAND_PLACE`, `landing_number`), so each
-  step goes before builds that queued after that; `--check` draws none. `launch` puts `cores = 6` and `max-jobs = 2` at the start of
-  a `--build` run's `NIX_CONFIG`; the caller's own settings come after and win.
+  step goes before builds that queued after that; `--check` draws none. `launch` puts the nix cores and jobs (`cores = 6` and
+  `max-jobs = 2` on jupiter) at the start of a `--build` run's `NIX_CONFIG`; the caller's own settings come after and win.
   A `--build --first` run goes before all of these, whatever the pressure, and waits only for
-  a run that has the machine alone. The times are in `machine.state`; the `WORKFLOW_LOCK_*` variables change the figures for tests;
+  a run that has the machine alone. The times are in `machine.state`; the `WORKFLOW_LOCK_*` variables change the figures for tests
+  and win over the machine's, among them `WORKFLOW_LOCK_MEMINFO`, `WORKFLOW_LOCK_THREADS` and `WORKFLOW_LOCK_MACHINE_FILE`, which
+  stand in for `/proc/meminfo`, the thread count and `machine.toml`;
   `lock-test.sh` checks it and runs in the nix build, except for its `load` and `memory` parts, which need systemd and are run by hand. A change to the turns or
   their figures also needs `machine_order` in the hub's `locks.rs`. `workflow-checkin` reports a wait for a lock from 10 min,
   or 30 for a quiet or load run's wait for the machine.
