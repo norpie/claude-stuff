@@ -337,7 +337,11 @@ impl Backend for Claude {
             // One at a time, so two starts don't both make the tmux session.
             let _one = self.0.launching.lock().await;
             match tmux.window(folder, &name).await {
-                Ok(pane) => tmux.type_line(&pane, &line).await.map(|()| pane),
+                Ok(pane) => {
+                    let prefix = tmux.scope_for(&pane).await.unwrap_or_default();
+                    let line = format!("{prefix}{line}");
+                    tmux.type_line(&pane, &line).await.map(|()| pane)
+                }
                 Err(e) => Err(e),
             }
         };
@@ -475,6 +479,68 @@ fn claude_line(
     Some(format!("{} && exit", quoted?.join(" ")))
 }
 
+/// The unit a process runs in, from its `/proc/<pid>/cgroup`: the last part that names a service
+/// or a scope. `None` when that name doesn't read the same in fish and bash without quotes.
+fn unit_of(cgroup: &str) -> Option<&str> {
+    cgroup
+        .lines()
+        .flat_map(|line| line.split('/'))
+        .rfind(|part| part.ends_with(".service") || part.ends_with(".scope"))
+        .filter(|part| {
+            part.chars()
+                .all(|c| c.is_ascii_alphanumeric() || ":_.@-".contains(c))
+        })
+}
+
+/// The command that runs another in a systemd scope where an out-of-memory kill under it ends
+/// nothing else.
+fn scope_command(unit: Option<&str>) -> Vec<String> {
+    let mut words: Vec<String> = [
+        "systemd-run",
+        "--user",
+        "--scope",
+        "--quiet",
+        "--collect",
+        "--expand-environment=no",
+        "-p",
+        "OOMPolicy=continue",
+    ]
+    .map(String::from)
+    .to_vec();
+    // As tmux does for its pane scopes, so that stopping the server's unit still ends what runs in
+    // the pane.
+    if let Some(unit) = unit {
+        words.extend(["-p".to_string(), format!("PartOf={unit}")]);
+    }
+    words.push("--".to_string());
+    words
+}
+
+/// [`scope_command`] as the start of a typed line.
+fn scope_prefix(words: &[String]) -> Option<String> {
+    let quoted: Option<Vec<String>> = words.iter().map(|w| shell_word(w)).collect();
+    Some(format!("{} ", quoted?.join(" ")))
+}
+
+/// Whether `words` can make a scope here; why not.
+async fn try_scope(words: &[String]) -> Result<(), String> {
+    let mut cmd = tokio::process::Command::new(&words[0]);
+    cmd.args(&words[1..])
+        .arg("true")
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    let out = match tokio::time::timeout(TMUX_TIMEOUT, cmd.output()).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => return Err(format!("can't run {}: {e}", words[0])),
+        Err(_) => return Err(format!("{} took over {TMUX_TIMEOUT:?}", words[0])),
+    };
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(format!("{}: {} {err}", words[0], out.status))
+}
+
 pub(in crate::server) struct Tmux<'a> {
     pub(in crate::server) cfg: &'a StartConfig,
     /// `-S` for a session's own tmux server, over the config's.
@@ -577,6 +643,29 @@ impl Tmux<'_> {
         }
     }
 
+    /// What goes before the line typed into `pane`, so that claude outlives a child of it that
+    /// runs out of memory; `None` when the config wants no scopes or none can be made.
+    async fn scope_for(&self, pane: &str) -> Option<String> {
+        if !self.cfg.server_scope {
+            return None;
+        }
+        let cgroup = match self
+            .run(&["display-message", "-p", "-t", pane, "#{pid}"])
+            .await
+        {
+            Ok(pid) => std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok(),
+            Err(_) => None,
+        };
+        let words = scope_command(cgroup.as_deref().and_then(unit_of));
+        match try_scope(&words).await {
+            Ok(()) => scope_prefix(&words),
+            Err(e) => {
+                eprintln!("starting without a scope of its own: {e}");
+                None
+            }
+        }
+    }
+
     async fn type_line(&self, pane: &str, line: &str) -> Result<(), String> {
         self.run(&["send-keys", "-t", pane, "-l", line]).await?;
         self.run(&["send-keys", "-t", pane, "Enter"]).await?;
@@ -660,6 +749,39 @@ mod tests {
         assert_eq!(shell_word("it's"), None);
         assert_eq!(shell_word(r"a\b"), None);
         assert_eq!(shell_word("a\nb"), None);
+    }
+
+    #[test]
+    fn the_unit_is_the_last_service_or_scope_of_the_cgroup() {
+        let app = "0::/user.slice/user-1000.slice/user@1000.service/app.slice";
+        assert_eq!(
+            unit_of(&format!("{app}/tmux.service\n")),
+            Some("tmux.service")
+        );
+        assert_eq!(
+            unit_of(&format!("{app}/tmux-spawn-b678.scope\n")),
+            Some("tmux-spawn-b678.scope")
+        );
+        assert_eq!(
+            unit_of(&format!("{app}/claude-hub.service/sub\n")),
+            Some("claude-hub.service")
+        );
+        assert_eq!(unit_of(&format!("{app}/app-a\\x2db.scope\n")), None);
+        assert_eq!(unit_of("0::/\n"), None);
+    }
+
+    #[test]
+    fn the_scope_prefix_keeps_claude_alive_and_is_part_of_the_server_unit() {
+        let start = "systemd-run --user --scope --quiet --collect --expand-environment=no \
+                     -p OOMPolicy=continue";
+        assert_eq!(
+            scope_prefix(&scope_command(Some("tmux.service"))),
+            Some(format!("{start} -p PartOf=tmux.service -- "))
+        );
+        assert_eq!(
+            scope_prefix(&scope_command(None)),
+            Some(format!("{start} -- "))
+        );
     }
 
     #[test]

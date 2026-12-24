@@ -59,7 +59,9 @@ pub struct StartConfig {
     pub user_agents: Option<PathBuf>,
     pub hello_timeout: Duration,
     /// Make the tmux session through `systemd-run --user --scope`, so a tmux server it starts
-    /// isn't in the hub's unit (see [`under_systemd`]).
+    /// isn't in the hub's unit (see [`under_systemd`]); and run each claude started there in a
+    /// scope of its own with `OOMPolicy=continue`, where one can be made, so that a child of it
+    /// running out of memory doesn't end it.
     pub server_scope: bool,
     /// Answer claude's trust dialog in the sessions the hub starts (decision 14): under a root,
     /// which the user chose to start sessions in, or in `orchestrator_dir`.
