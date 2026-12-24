@@ -279,8 +279,9 @@
   - `src/history.rs`: `result_images` (a result's images counted, not carried); `tool_image` (a call's image
     from the transcript, read backwards: the result's, or a `SendUserFile` file from disk, sniffed, 10 MB cap).
     `is_narration`: which thinking blocks are summaries (`Block::Thinking.summary`), the mod's check in Rust.
-    Rows the mod reads back at its start come without them, so `fill_bare_rows` in `server/mod.rs` takes
-    those from the transcript.
+    Rows the mod reads back at its start come without them, and without folded prompts, so
+    `complete_backfill` in `server/backend/claude.rs` takes both from the transcript (`folded_after`
+    places each prompt after the row it follows).
     Older rows on demand: a transcript line as the row the mod sends (`row_from_line`, the
     mod's `convertAppended` in Rust; a main conversation's `queued_command` attachment is a folded prompt's row), pages read backwards from the end or from a row (`Anchors` keeps where
     pages' rows are, per file), `find_transcript` under the projects folder, `agent_path` for a subagent's

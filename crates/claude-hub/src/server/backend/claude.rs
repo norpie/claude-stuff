@@ -2,7 +2,7 @@
 //! transcripts, which history, titles and past sessions are read from. Its commands are carried
 //! out by the mod in the session.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use super::super::start::StartConfig;
 use super::super::{Shared, exit, folders, picker, projects, short};
 use super::{Backend, Choices, Launch, LaunchError, Launched, Past, Progress};
 use crate::history::{self, Anchors, HistoryError, Page};
-use crate::protocol::{Action, Block, EventBatch, ModCommand, ModEvent, Role, ToolImageRef};
+use crate::protocol::{Action, Block, EventBatch, ModCommand, ModEvent, Role, Row, ToolImageRef};
 use crate::title::TitleReader;
 
 pub(in crate::server) const ID: &str = "claude";
@@ -262,8 +262,14 @@ impl Claude {
             })
     }
 
+    /// Takes from the transcript what the rows a mod read back are missing.
+    pub(in crate::server) fn complete_backfill(&self, batch: &mut EventBatch) {
+        self.fill_bare_rows(batch);
+        self.add_folded_prompts(batch);
+    }
+
     /// Gives bare rows their blocks from the transcript. Those it can't find stay as they are.
-    pub(in crate::server) fn fill_bare_rows(&self, batch: &mut EventBatch) {
+    fn fill_bare_rows(&self, batch: &mut EventBatch) {
         let mut pages: HashMap<Option<String>, HashMap<String, Vec<Block>>> = HashMap::new();
         for event in batch.events.iter_mut().filter(|e| is_bare(e)) {
             let ModEvent::Row(row) = event else { continue };
@@ -280,6 +286,54 @@ impl Claude {
             });
             if let Some(blocks) = page.remove(&row.uuid) {
                 row.blocks = blocks;
+            }
+        }
+    }
+
+    /// Puts each folded prompt the mod couldn't read back after the row it follows.
+    fn add_folded_prompts(&self, batch: &mut EventBatch) {
+        let sent: HashSet<&str> = batch
+            .events
+            .iter()
+            .filter(|e| is_backfill(e))
+            .filter_map(|e| match e {
+                ModEvent::Row(row) if row.agent_id.is_none() => Some(row.uuid.as_str()),
+                _ => None,
+            })
+            .collect();
+        if sent.is_empty() {
+            return;
+        }
+        let Ok(path) = self.conversation_file(&batch.session_id, None) else {
+            return;
+        };
+        let mut after = match history::folded_after(&path, &sent) {
+            Ok(after) => after,
+            Err(err) => {
+                eprintln!("can't read {}: {err}", path.display());
+                return;
+            }
+        };
+        let held: HashSet<String> = batch
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                ModEvent::Row(row) => Some(row.uuid.clone()),
+                _ => None,
+            })
+            .collect();
+        for event in std::mem::take(&mut batch.events) {
+            let follows = match &event {
+                ModEvent::Row(row) => after.remove(&row.uuid).map(|rows| (row.at_ms, rows)),
+                _ => None,
+            };
+            batch.events.push(event);
+            // The snapshot sorts by time, and the rows read back all have the time of the reading.
+            if let Some((at_ms, rows)) = follows {
+                let new = rows.into_iter().filter(|r| !held.contains(&r.uuid));
+                batch
+                    .events
+                    .extend(new.map(|r| ModEvent::Row(Row { at_ms, ..r })));
             }
         }
     }
@@ -726,11 +780,16 @@ fn trust_dialog(pane: &str) -> Option<Choice> {
     }
 }
 
-/// A row the mod read back when it loaded and that came without blocks: the API it reads leaves
-/// thinking out, and with it the summaries.
-pub(in crate::server) fn is_bare(event: &ModEvent) -> bool {
-    matches!(event, ModEvent::Row(r)
-        if r.door == "backfill" && r.role == Role::Assistant && r.blocks.is_empty())
+/// A row the mod read back when it loaded.
+pub(in crate::server) fn is_backfill(event: &ModEvent) -> bool {
+    matches!(event, ModEvent::Row(r) if r.door == "backfill")
+}
+
+/// A row read back without blocks: the API the mod reads leaves thinking out, and with it the
+/// summaries.
+fn is_bare(event: &ModEvent) -> bool {
+    is_backfill(event)
+        && matches!(event, ModEvent::Row(r) if r.role == Role::Assistant && r.blocks.is_empty())
 }
 
 /// The folder the session of `transcript` started in: the first `cwd` its lines name that the

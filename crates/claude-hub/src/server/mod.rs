@@ -725,10 +725,10 @@ async fn mod_events(
 ) -> Result<Json<ModReply>, ApiError> {
     let mut batch: EventBatch = parse(&body)?;
     let id = batch.session_id.clone();
-    if batch.events.iter().any(claude::is_bare) {
+    if batch.events.iter().any(claude::is_backfill) {
         let worker = sh.clone();
         batch = tokio::task::spawn_blocking(move || {
-            worker.claude.fill_bare_rows(&mut batch);
+            worker.claude.complete_backfill(&mut batch);
             batch
         })
         .await

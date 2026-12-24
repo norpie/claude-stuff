@@ -2,7 +2,7 @@
 //! read backwards from the end, or from a row a page already found, so a page costs about its own
 //! size however long the file is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
@@ -171,6 +171,52 @@ impl Anchors {
             start,
         })
     }
+}
+
+/// For each row of `sent`, the folded prompts filed right after it in the main conversation, oldest
+/// first. The mod reads its rows back without them; those filed after a row it didn't send are left
+/// out.
+pub fn folded_after(path: &Path, sent: &HashSet<&str>) -> io::Result<HashMap<String, Vec<Row>>> {
+    let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut lines = Backward::new(&mut file, len, true);
+    let mut after = HashMap::new();
+    let mut held = Vec::new();
+    let (mut met, mut passed) = (0, 0);
+    while met < sent.len() && passed < MAX_LIMIT {
+        let Some((_, line)) = lines.next_line()? else {
+            break;
+        };
+        let Some(row) = row_from_line(&line, None) else {
+            continue;
+        };
+        if is_attachment(&line) {
+            held.push(row);
+            continue;
+        }
+        passed += 1;
+        if sent.contains(row.uuid.as_str()) {
+            met += 1;
+            if !held.is_empty() {
+                held.reverse();
+                after.insert(row.uuid, std::mem::take(&mut held));
+            }
+        } else if matches!(row.role, Role::User | Role::Assistant)
+            && !row.is_meta
+            && row.name.is_none()
+        {
+            held.clear();
+        }
+    }
+    Ok(after)
+}
+
+fn is_attachment(line: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Head {
+        r#type: String,
+    }
+    serde_json::from_slice::<Head>(line).is_ok_and(|h| h.r#type == "attachment")
 }
 
 /// Reads a file's lines from `end` backwards, each with its starting offset.
@@ -854,6 +900,88 @@ mod tests {
                 .unwrap();
             same_rows_at_any_time(&page.rows, &live[i - 3..i]);
         }
+    }
+
+    /// The uuids of the file's user and assistant lines, and under each the folded rows that follow
+    /// it.
+    fn midturn_places() -> (Vec<String>, HashMap<String, Vec<Row>>) {
+        let text = std::fs::read_to_string(midturn_file()).unwrap();
+        let mut sent = Vec::new();
+        let mut after: HashMap<String, Vec<Row>> = HashMap::new();
+        for line in text.lines() {
+            let kind = serde_json::from_str::<Value>(line).unwrap()["type"].clone();
+            if kind == "user" || kind == "assistant" {
+                sent.push(row_from_line(line.as_bytes(), None).unwrap().uuid);
+            } else if kind == "attachment"
+                && let Some(row) = row_from_line(line.as_bytes(), None)
+            {
+                let before = sent.last().unwrap().clone();
+                after.entry(before).or_default().push(row);
+            }
+        }
+        assert_eq!(after.values().map(Vec::len).sum::<usize>(), 5);
+        (sent, after)
+    }
+
+    fn after_of(path: &Path, sent: &[String]) -> HashMap<String, Vec<Row>> {
+        folded_after(path, &sent.iter().map(String::as_str).collect()).unwrap()
+    }
+
+    #[test]
+    fn folded_rows_come_after_the_row_before_them() {
+        let (mut sent, after) = midturn_places();
+        assert_eq!(after_of(&midturn_file(), &sent), after);
+        sent.pop();
+        assert_eq!(after_of(&midturn_file(), &sent), after);
+    }
+
+    #[test]
+    fn prompts_after_a_row_that_was_not_sent_are_left_out() {
+        let (mut sent, mut after) = midturn_places();
+        let key = sent
+            .iter()
+            .find(|u| after.contains_key(*u))
+            .unwrap()
+            .clone();
+        sent.retain(|u| *u != key);
+        after.remove(&key);
+        assert_eq!(after_of(&midturn_file(), &sent), after);
+    }
+
+    #[test]
+    fn a_meta_line_before_a_folded_prompt_does_not_matter() {
+        let (sent, after) = midturn_places();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        let mut file = File::create(&path).unwrap();
+        let mut meta = user_line(json!("caveat"));
+        meta["isMeta"] = json!(true);
+        for line in std::fs::read_to_string(midturn_file()).unwrap().lines() {
+            if serde_json::from_str::<Value>(line).unwrap()["type"] == "attachment" {
+                writeln!(file, "{meta}").unwrap();
+            }
+            writeln!(file, "{line}").unwrap();
+        }
+        assert_eq!(after_of(&path, &sent), after);
+    }
+
+    #[test]
+    fn a_half_written_line_and_an_unknown_uuid_leave_the_rest() {
+        let (mut sent, mut after) = midturn_places();
+        let text = std::fs::read_to_string(midturn_file()).unwrap();
+        let at = |row: &Row| text.find(&uuid_needle(&row.uuid)).unwrap();
+        let last = after.values().flatten().map(at).max().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        // The file ends inside the last folded line.
+        std::fs::write(&path, &text[..last + 20]).unwrap();
+        sent.push("u-none".to_string());
+        after
+            .values_mut()
+            .find(|rows| rows.iter().any(|r| at(r) == last))
+            .unwrap()
+            .pop();
+        assert_eq!(after_of(&path, &sent), after);
     }
 
     fn folded(origin: Option<Value>, prompt: Value) -> Value {

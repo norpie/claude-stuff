@@ -1656,6 +1656,94 @@ async fn summaries_missing_from_a_backfill_come_from_the_transcript() {
     hub.handle.stop().await;
 }
 
+fn midturn_transcript() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/history/midturn.jsonl")
+}
+
+/// The rows a mod reads back from `transcript`: its user and assistant lines, without the folded
+/// prompts.
+fn read_back(transcript: &Path, at_ms: u64) -> Vec<Value> {
+    std::fs::read_to_string(transcript)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["type"] == "user" || line["type"] == "assistant")
+        .map(|line| {
+            json!({"type": "row", "uuid": line["uuid"], "at_ms": at_ms, "role": line["type"],
+                   "door": "backfill", "blocks": [{"type": "text", "text": "read back"}]})
+        })
+        .collect()
+}
+
+/// The uuids of the session's rows as a new client gets them.
+async fn snapshot_uuids(hub: &Hub, device: &str, session: &str) -> Vec<String> {
+    let mut ws = pair_device(hub, device).await.1.ws;
+    let ServerMsg::Snapshot { sessions, .. } = next_msg(&mut ws).await else {
+        panic!("not a snapshot");
+    };
+    let found = sessions.iter().find(|s| s.info.session_id == session);
+    found.unwrap().rows.iter().map(|r| r.uuid.clone()).collect()
+}
+
+#[tokio::test]
+async fn folded_prompts_missing_from_a_backfill_come_from_the_transcript() {
+    let hub = start(Duration::from_secs(1)).await;
+    let transcript = midturn_transcript();
+    for session in ["sess-m", "sess-l"] {
+        let mut hello = hello(session);
+        hello["transcript_path"] = json!(transcript);
+        post(&hub.socket, "/mod/hello", hello, true).await;
+    }
+    let mut ws = connect(&hub).await;
+    next_msg(&mut ws).await;
+    let all = history(&mut ws, "sess-m", None, None, Some(500)).await.rows;
+    let all: Vec<String> = all.into_iter().map(|r| r.uuid).collect();
+
+    let sent = read_back(&transcript, claude_hub::server::now_ms());
+    assert_eq!(sent.len() + 5, all.len());
+    let batch = json!({"session_id": "sess-m", "events": sent});
+    post(&hub.socket, "/mod/events", batch.clone(), true).await;
+    let mut rows = Vec::new();
+    while rows.len() < all.len() {
+        if let ServerMsg::Event {
+            event: Event::Row { row, .. },
+            ..
+        } = next_msg(&mut ws).await
+        {
+            rows.push(row.uuid);
+        }
+    }
+    assert_eq!(rows, all);
+    assert_eq!(snapshot_uuids(&hub, "second", "sess-m").await, all);
+
+    post(&hub.socket, "/mod/events", batch, true).await;
+    assert_eq!(snapshot_uuids(&hub, "third", "sess-m").await, all);
+
+    // A mod that read back only the later rows: a page before them holds none of them.
+    let late = json!({"session_id": "sess-l", "events": sent[5..]});
+    post(&hub.socket, "/mod/events", late, true).await;
+    let held = snapshot_uuids(&hub, "fourth", "sess-l").await;
+    let older = history(&mut ws, "sess-l", None, Some(&held[0]), Some(500)).await;
+    let mut joined: Vec<String> = older.rows.into_iter().map(|r| r.uuid).collect();
+    joined.extend(held);
+    assert_eq!(joined, all);
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_backfill_without_a_transcript_stays_as_sent() {
+    let hub = start(Duration::from_secs(1)).await;
+    let mut hello = hello("sess-n");
+    hello["transcript_path"] = json!("/nowhere/sess-n.jsonl");
+    post(&hub.socket, "/mod/hello", hello, true).await;
+    let sent = read_back(&midturn_transcript(), 1);
+    let batch = json!({"session_id": "sess-n", "events": sent});
+    post(&hub.socket, "/mod/events", batch, true).await;
+    let uuids: Vec<&str> = sent.iter().map(|r| r["uuid"].as_str().unwrap()).collect();
+    assert_eq!(snapshot_uuids(&hub, "first", "sess-n").await, uuids);
+    hub.handle.stop().await;
+}
+
 #[tokio::test]
 async fn tool_images_are_fetched_from_the_transcript() {
     use claude_hub::protocol::{ImageData, ToolImageRef};
