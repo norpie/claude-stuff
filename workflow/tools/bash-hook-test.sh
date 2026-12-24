@@ -165,6 +165,36 @@ jq -e '.hookSpecificOutput | (has("permissionDecision") | not) and (.additionalC
     fail "lead-worktree-cd warn mode: $(cat "$tmp/out")"
 ok "lead-worktree-cd denies by default and can warn"
 
+# bare-cat.
+body=$'python3 - <<\'E\'\nprint(1)\nE'
+bare=('cat > /dev/null; ls' 'cat >/dev/null' 'cat' 'cat -' 'cat -n' 'cat >> /dev/null && ls'
+    'cd x && cat > /dev/null; ls' 'ls; cat 2>/dev/null' "cat > /dev/null; $body" "$body"$'\ncat > /dev/null'
+    'cat | head' 'ls | head; cat > /dev/null' 'cat > /tmp/x 2>/dev/null; true' 'X=1 cat' 'cat 3<f'
+    'cat &>/dev/null; ls')
+fires bare-cat "${bare[@]}"
+RUN_AGENT=A fires bare-cat "${bare[@]}"
+RUN_BG=true fires bare-cat "${bare[@]}"
+silent bare-cat 'cat f' 'cat -n f' 'cat - f' 'cat < f' 'cat 0<f' 'cat <&3' 'cat <<< x' $'cat > f <<\'E\'\nx\nE' \
+    $'cat <<E > f\nx\nE' 'ls | cat' 'ls | cat -n' 'ls | cat > f; true' 'ls |& cat' 'ls | sort | cat' $'ls |\ncat' \
+    'cat <(ls)' 'cat $f' 'cat "$f"' 'cat *.md' 'cat --version' 'cat --help' 'x=$(cat)' $'mk() { cat; }; mk <<E\nx\nE' \
+    'while read -r l; do cat; done < f' 'ls | { read -r l; cat; }' '(cat) < f' '{ echo a; cat; } < f' 'exec < f; cat' \
+    'echo "cat > /dev/null"' "echo 'cat; ls'" '# cat' $'python3 - <<\'E\'\ncat > /dev/null\nE' "bash -c 'cat'" \
+    "git commit -m 'cat > /dev/null' -- a" 'cat > /dev/null &' 'cat() { :; }; cat' 'cat > /dev/null; echo "x' \
+    'concat' 'git cat-file -p x'
+
+run 'cat > /dev/null'
+[[ $(jq -r '.hookSpecificOutput | [.permissionDecision, .permissionDecisionReason] | join("|")' "$tmp/out") == deny\|'workflow-bash-hook [bare-cat]: cat without a file'*'leave it out.' ]] ||
+    fail "bare-cat deny output: $(cat "$tmp/out")"
+[[ $(jq -r '[.rule, .mode] | join(":")' "$log") == bare-cat:deny ]] || fail "bare-cat log: $(cat "$log")"
+printf 'bare-cat = "warn"\n' >"$tmp/cat.toml"
+WORKFLOW_HOOK_MODES=$tmp/cat.toml run 'cat > /dev/null'
+jq -e '.hookSpecificOutput | (has("permissionDecision") | not) and (.additionalContext | test("warning only"))' "$tmp/out" >/dev/null ||
+    fail "bare-cat warn mode: $(cat "$tmp/out")"
+run "cat > /dev/null; cd $W" "$R"
+[[ $(jq -r '[.rule, .mode] | join(":")' "$log" | paste -sd' ') == 'bare-cat:deny lead-worktree-cd:deny' ]] ||
+    fail "bare-cat beside lead-worktree-cd: $(cat "$log")"
+ok "bare-cat denies by default, can warn, and is logged beside lead-worktree-cd"
+
 # A heredoc inside a quoted command substitution is a message, not code.
 msgcommit=$'git commit -m "$(cat <<\'EOF\'\nfix; pkill -f x\nEOF\n)" -- a'
 none "$msgcommit"

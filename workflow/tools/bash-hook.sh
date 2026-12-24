@@ -2,8 +2,8 @@
 # PreToolUse hook on Bash (workflow-bash-hook): warns, or denies, when a command matches a pattern that breaks a
 # workflow rule, and logs each match to $XDG_STATE_HOME/workflow-hooks/warnings.jsonl. Reads the hook's JSON on
 # stdin. A rule's mode (warn or deny) comes from $WORKFLOW_HOOK_MODES, default ~/.claude/workflow/hook-modes.toml,
-# lines of the form `<id> = "deny"`. Rules warn by default, except lead-worktree-cd, which denies unless that
-# file says warn. Every failure path allows the command.
+# lines of the form `<id> = "deny"`. Rules warn by default, except bare-cat and lead-worktree-cd, which deny
+# unless that file says warn. Every failure path allows the command.
 # shellcheck disable=SC2016
 set -eEuo pipefail
 trap 'exit 0' ERR
@@ -226,8 +226,10 @@ BEGIN {
 }
 AWK
 
-# Prints the folder the shell is left in by a command started in $CD_CWD, taking each command to succeed, or
-# nothing when that can't be told. The scanner above drops quoted text and nesting, so it can't answer this.
+# Prints two lines for a command started in $CD_CWD: `bare-cat` if a top-level cat reads the command's own stdin,
+# else nothing; then the folder the shell is left in, taking each command to succeed, or nothing when that can't
+# be told. Prints nothing at all when the command can't be read to its end. The scanner above drops quoted text
+# and nesting, so it can't answer either.
 read -r -d '' cdprog <<'AWK' || true
 function at(i) { return substr(s, i, 1) }
 function is_meta(c) { return c == "" || index(" \t\n;&|()<>", c) > 0 }
@@ -405,8 +407,16 @@ function assign(k,   p, name) {
   if (sub(/[+]$/, "", name) || unkw[k]) unset_var(name)
   else { var[name] = substr(word[k], p + 1); delete lost[name] }
 }
+function reads_stdin(k) {
+  for (; k <= cnt; k++) {
+    if (unkw[k]) return 0
+    if (word[k] !~ /^(-|-[unbsvetETA]+|--(number|number-nonblank|squeeze-blank|show-all|show-ends|show-tabs|show-nonprinting))$/) return 0
+  }
+  return 1
+}
 # Applies the simple command collected in word[1..cnt] to the variables and the folder state.
-function run_cmd(   k, j, name, args, to) {
+function run_cmd(   k, j, name, args, to, in_fed) {
+  in_fed = fed; fed = 0
   if (header == "for") { if (cnt) unset_var(word[1]); header = ""; cnt = 0; return }
   if (!cnt) return
   for (k = 1; k <= cnt && isas[k]; k++) ;
@@ -414,6 +424,8 @@ function run_cmd(   k, j, name, args, to) {
   while (k <= cnt && word[k] ~ /^(command|builtin|time|!)$/) k++
   name = k <= cnt && !unkw[k] ? word[k] : ""
   k++
+  if (name == "exec" && in_fed) exec_fed = 1
+  if (name == "cat" && !depth && !in_fed && !inpipe[0] && !exec_fed && reads_stdin(k)) cand = 1
   if (name == "read" || name ~ /^(export|local|declare)$/) {
     for (; k <= cnt; k++) {
       if (name != "read" && isas[k]) assign(k)
@@ -451,6 +463,8 @@ function end_pipe() {
 # A command separator: ";" (also a newline), "&&", "||", "|" or "&".
 function operator(op) {
   run_cmd(); redir = 0
+  # A background list reads /dev/null.
+  if (!depth && (op == ";" || op == "&")) { if (op == ";" && cand) bare = 1; cand = 0 }
   if (op == "|") { restore(pipe[depth]); inpipe[depth] = 1; pending = 1; return }
   end_pipe()
   if (op == "&&" || op == "||") { if (op == "||") afteror[depth] = 1; pending = 1; return }
@@ -478,7 +492,7 @@ function end_word(   x, u, q, a) {
   w = ""; inword = 0; unk = 0; quo = 0; isasn = 0
   if (redir) { redir = 0; return }
   pending = 0
-  if (header == "function") { header = ""; fn = 1; pending = 1; return }
+  if (header == "function") { if (x == "cat") catfn = 1; header = ""; fn = 1; pending = 1; return }
   if (header == "case") {
     if (x == "in" && !q && cnt) { header = ""; cnt = 0; pat[depth] = 1 }
     else keep(x, u, a)
@@ -561,8 +575,10 @@ BEGIN {
     } else if ((c == "<" || c == ">") && d == "(") {
       opaque(); i = subst(i + 1)
     } else if (c == "<" || c == ">" || c == "&") {
-      if (inword && !quo && w ~ /^[0-9]+$/) { w = ""; inword = 0 }
+      fd = ""
+      if (inword && !quo && w ~ /^[0-9]+$/) { fd = w; w = ""; inword = 0 }
       end_word()
+      if (c == "<" && fd + 0 == 0) fed = 1
       if (substr(s, i, 3) == "<<<") { i += 2; redir = 1 }
       else if (substr(s, i, 2) == "<<") i = heredoc(i, hw, hd)
       else {
@@ -574,7 +590,7 @@ BEGIN {
       if (inword && isasn && at(i - 1) == "=") { unk = 1; i = subst(i); continue }
       end_word()
       if (pat[depth]) continue
-      if ((cnt == 1 || (fn && !cnt)) && (e = empty_parens(i))) { cnt = 0; fn = 1; pending = 1; i = e }
+      if ((cnt == 1 || (fn && !cnt)) && (e = empty_parens(i))) { if (cnt && word[1] == "cat") catfn = 1; cnt = 0; fn = 1; pending = 1; i = e }
       else if (cnt) bad = 1
       else if ((e = arith(i))) { keep("((", 1, 0); i = e }
       else push("(")
@@ -596,26 +612,42 @@ BEGIN {
   end_word(); run_cmd()
   if (bad || depth) exit
   end_pipe()
-  if (cur != "") print cur
+  print ((bare || cand) && !catfn ? "bare-cat" : "")
+  print cur
 }
 AWK
 
 # Claude Code takes a worktree that a main session's shell stays in for the session's own folder, and only one
 # inside the session's working directories keeps the shell.
-lead_cd_fires() {
-    local end project=${CLAUDE_PROJECT_DIR:-$cwd} inside='/.claude/worktrees/?*'
+project=${CLAUDE_PROJECT_DIR:-$cwd}
+inside='/.claude/worktrees/?*'
+lead_cd_wanted() {
     [[ -z $agent_id && $background != true && $cwd == /* && $cwd != *$inside ]] || return 1
     [[ ${CLAUDE_PROJECT_DIR:-} != *$inside ]] || return 1
     ((${#fields[0]} <= 65536)) || return 1
     [[ $cmd =~ (^|[^A-Za-z0-9_-])(cd|pushd)($|[^A-Za-z0-9_-]) ]] || return 1
-    [[ $cmd == *worktrees* || $cwd == *worktrees* ]] || return 1
-    end=$(printf '%s' "$cmd" | CD_CWD=$cwd gawk "$cdprog" 2>/dev/null) || end=
-    [[ $end == *$inside && ($end == "${project%/}"/* || $end == "${cwd%/}"/*) ]]
+    [[ $cmd == *worktrees* || $cwd == *worktrees* ]]
+}
+
+bare_cat_wanted() {
+    ((${#fields[0]} <= 65536)) || return 1
+    [[ $cmd =~ (^|[^A-Za-z0-9_-])cat($|[^A-Za-z0-9_-]) ]]
 }
 
 rules=$(printf '%s' "$cmd" | gawk "$prog" 2>/dev/null) || rules=
-if lead_cd_fires; then
-    rules+=${rules:+$'\n'}lead-worktree-cd
+want_cd=0 want_cat=0
+if lead_cd_wanted; then want_cd=1; fi
+if bare_cat_wanted; then want_cat=1; fi
+if ((want_cd || want_cat)); then
+    answer=$(printf '%s' "$cmd" | CD_CWD=$cwd gawk "$cdprog" 2>/dev/null) || answer=
+    end=
+    [[ $answer != *$'\n'* ]] || end=${answer#*$'\n'}
+    if ((want_cat)) && [[ ${answer%%$'\n'*} == bare-cat ]]; then
+        rules+=${rules:+$'\n'}bare-cat
+    fi
+    if ((want_cd)) && [[ $end == *$inside && ($end == "${project%/}"/* || $end == "${cwd%/}"/*) ]]; then
+        rules+=${rules:+$'\n'}lead-worktree-cd
+    fi
 fi
 [[ -n $rules ]] || exit 0
 
@@ -627,12 +659,13 @@ declare -A msg=(
     [build-no-lock]="builds and tests run through workflow-lock --build <command>."
     [timeout-outside-lock]="use workflow-lock --build --limit <minutes> <command> rather than timeout around a build or test."
     [loop-no-limit]="this loop has no timeout, counter or break; bound it (timeout N, a counter, a break)."
+    [bare-cat]="cat without a file waits for input that never comes, which can hang the command for minutes; leave it out."
     [lead-worktree-cd]="a cd that lasts makes Claude Code take the worktree for this session's own folder, tell it not to go back, and workflow-land refuse; write git -C <worktree> ..., or (cd <worktree> && ...) in parentheses."
 )
 
 mode_of() {
     local m=warn line
-    [[ $1 != lead-worktree-cd ]] || m=deny
+    [[ $1 != bare-cat && $1 != lead-worktree-cd ]] || m=deny
     if [[ -r $modes ]]; then
         while IFS= read -r line || [[ -n $line ]]; do
             line=${line%%#*}
