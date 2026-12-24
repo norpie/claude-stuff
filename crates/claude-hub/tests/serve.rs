@@ -4936,3 +4936,148 @@ async fn a_refused_prompt_is_not_sent_again_at_once_and_stays_untold() {
     assert_eq!(stored_tell(&hub.state_dir, 0)["sent"], json!(false));
     hub.handle.stop().await;
 }
+
+/// Two repos with a remote each, `a` and `b`, in one folder.
+fn two_repos() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let repo = |name: &str| {
+        let path = root.join(name);
+        std::fs::create_dir(&path).unwrap();
+        git_in(&path, &["init", "-q", "-b", "main"]);
+        git_in(&path, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        let url = format!("git@h:u/{name}.git");
+        git_in(&path, &["remote", "add", "origin", &url]);
+        path
+    };
+    let (a, b) = (repo("a"), repo("b"));
+    (dir, a, b)
+}
+
+/// A hello from a shell in the repo at `shell`, as the mod words it.
+fn hello_from(session: &str, shell: &Path) -> Value {
+    let name = shell.file_name().unwrap().to_str().unwrap();
+    let mut hello = queue_hello(session, &format!("git@h:u/{name}.git"));
+    hello["cwd"] = json!(shell);
+    hello["repo_root"] = json!(shell);
+    hello
+}
+
+/// A transcript that began in `start` and went on in `then`, in the folder Claude Code would use.
+fn transcript_from(dir: &Path, start: &Path, then: &Path) -> PathBuf {
+    let folder: String = start
+        .to_str()
+        .unwrap()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let folder = dir.join(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("s.jsonl");
+    let lines = format!("{}\n{}\n", json!({ "cwd": start }), json!({ "cwd": then }));
+    std::fs::write(&path, lines).unwrap();
+    path
+}
+
+async fn posted_project(hub: &Hub, session: &str, key: &str) -> Value {
+    post_item(hub, session, key, "action", "do it").await["item"]["project"].clone()
+}
+
+/// Posts, lists and marks done in a session that started in `a` and says hello from `b`.
+async fn files_under_the_start(hello: Value, a: &Path, mut phone: Ws, hub: Hub) {
+    post(&hub.socket, "/mod/hello", hello, true).await;
+    let project = posted_project(&hub, "sess-1", "a").await;
+    assert_eq!(project, json!({"id": "h/u/a", "name": "a", "path": a}));
+    let list = review(&hub, "sess-1", json!({"action": "list"})).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    mark(&mut phone, "q1", claude_hub::protocol::QueueMark::Done).await;
+    assert_eq!(told_prompt(&hub, "sess-1").await.1, A_DONE);
+    hub.handle.stop().await;
+}
+
+async fn hub_and_phone() -> (Hub, Ws) {
+    let (hub, phone) = telling_hub(TELL_AFTER, &[]).await;
+    // `telling_hub` said hello as `sess-1` from nowhere; end it so the test's hello starts it.
+    let end = json!({"session_id": "sess-1", "events": [{"type": "end"}]});
+    post(&hub.socket, "/mod/events", end, true).await;
+    (hub, phone)
+}
+
+#[tokio::test]
+async fn an_old_mods_session_files_under_the_folder_its_transcript_began_in() {
+    let (dir, a, b) = two_repos();
+    let mut hello = hello_from("sess-1", &b);
+    hello["transcript_path"] = json!(transcript_from(dir.path(), &a, &b));
+    let (hub, phone) = hub_and_phone().await;
+    files_under_the_start(hello, &a, phone, hub).await;
+}
+
+#[tokio::test]
+async fn a_session_files_under_its_start_dir_wherever_its_shell_is() {
+    let (_dir, a, b) = two_repos();
+    let mut hello = hello_from("sess-1", &b);
+    hello["start_dir"] = json!(a);
+    let (hub, phone) = hub_and_phone().await;
+    files_under_the_start(hello, &a, phone, hub).await;
+}
+
+#[tokio::test]
+async fn a_start_in_a_worktree_counts_as_its_repo_even_once_it_is_gone() {
+    let (_dir, a, b) = two_repos();
+    let tree = a.join(".claude/worktrees/w");
+    git_in(
+        &a,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            tree.to_str().unwrap(),
+        ],
+    );
+    let hub = start(Duration::from_secs(1)).await;
+    for (session, gone) in [("here", false), ("gone", true)] {
+        if gone {
+            std::fs::remove_dir_all(&tree).unwrap();
+        }
+        let mut hello = hello_from(session, &b);
+        hello["start_dir"] = json!(tree);
+        post(&hub.socket, "/mod/hello", hello, true).await;
+        let project = posted_project(&hub, session, session).await;
+        assert_eq!(project, json!({"id": "h/u/a", "name": "a", "path": a}));
+    }
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_mark_reaches_another_session_that_started_in_the_project() {
+    let (_dir, a, b) = two_repos();
+    let (hub, mut phone) = hub_and_phone().await;
+    for session in ["sess-1", "sess-2"] {
+        let mut hello = hello_from(session, &b);
+        hello["start_dir"] = json!(a);
+        post(&hub.socket, "/mod/hello", hello, true).await;
+    }
+    posted_project(&hub, "sess-1", "a").await;
+    let end = json!({"session_id": "sess-1", "events": [{"type": "end"}]});
+    post(&hub.socket, "/mod/events", end, true).await;
+    mark(&mut phone, "q1", claude_hub::protocol::QueueMark::Done).await;
+    assert_eq!(told_prompt(&hub, "sess-2").await.1, A_DONE);
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_start_outside_any_repo_is_its_own_project() {
+    let (dir, _a, b) = two_repos();
+    let plain = dir.path().canonicalize().unwrap().join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    let hub = start(Duration::from_secs(1)).await;
+    let mut hello = hello_from("sess-1", &b);
+    hello["start_dir"] = json!(plain);
+    post(&hub.socket, "/mod/hello", hello, true).await;
+    let project = posted_project(&hub, "sess-1", "a").await;
+    let id = format!("path:testbox:{}", plain.display());
+    assert_eq!(project, json!({"id": id, "name": "plain", "path": plain}));
+    hub.handle.stop().await;
+}

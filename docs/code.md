@@ -99,7 +99,8 @@
   Mod 0.20.0: the repo root and remote in the hello come from where the session started (`$.session.root()`, in
   `detectPlace`), so a shell `cd` doesn't change its project; `start_dir` sends that folder, which the hub checks for the
   orchestrator's role, and a changed `cwd` sends a new hello at the turn's end (`checkPlace`). The orchestrator's folder is
-  in no repo, so the hub (`State::hello`) takes that folder, and not the repo its shell is in, for its project.
+  in no repo, so the hub (`State::hello`) takes that folder, and not the repo its shell is in, for its `repo_root`.
+  A session's queue project is the repo of its start folder, found by the hub (`SessionInfo.project`).
   Mod 0.21.0: refuses a main conversation's agent with `isolation: "worktree"` while the shell is in another repo than
   the session's (`vcs.isolate`, `foreignCopy`), where its copy would be made; whatever it can't tell, it lets through.
   Mod 0.22.0: drops the check-in timer's prompt (`CHECKINS`, `prompt.submit`, `idleCheckin`) when
@@ -128,7 +129,7 @@
     `agents`; Claude first, empty when it is alone), `Start.backend`/`StartInfo.backend`, `PastSession.backend`,
     `SessionInfo.backend`, `.capabilities` (`Capabilities`: `notes`, `tool_images`, `spend`) and `.limits` (`LimitInfo`).
     The machine's orchestrator (`orchestrator` stage 6): `SessionInfo.role` (`SessionRole::Orchestrator`, unknown roles parse to `Other`), `ClientMsg::StartOrchestrator { start_id }` answered by `ServerMsg::Start` (`failed` with `running` names the running one), hub feature `orchestrator`. The hub side is `server/start.rs` (start in `orchestrator_dir`, default `~/.claude/orchestrator`, one at a time) and `state.rs` (the mark, by folder and `--agent orchestrator`, so it holds across a restart); nix option `orchestratorDir`.
-    The review queue: `QueueItem` (`QueueKind`, `QueueProject` with `of(&SessionInfo)` (id by remote, name by folder) and `normalize_remote`,
+    The review queue: `QueueItem` (`QueueKind`, `QueueProject` with `of(&SessionInfo)` (`SessionInfo.project` when the hub set it, else the hello's folder) and `in_folder` (id by remote, name by folder) and `normalize_remote`,
     `project_name` (the repo's or cwd's folder, a worktree counted as its repo; the app re-exports it),
     `QueueLink`, `QueueAnswer`), `QueueList`, `QueueMark`; `ClientMsg::QueueMark`, `QueueOpened`, `QueueAnswer`;
     `ServerMsg::Queue`, `QueueChanged`, `QueueResult`; `NotificationKind::Review` and `Notification.item_id`;
@@ -173,12 +174,14 @@
     `Handle::stop` closes client connections; each session's transcript path from its hellos (kept after
     it ends), `serve_with_projects` (`serve` uses `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`). `/mod/poll` answers at once with pending commands
     (woken by `commands_ready`); command changes go out on their own broadcast (`publish_commands`).
+    A hello's project (`started_in`, before the state lock): `git::project` of `start_dir`, else of the folder the
+    transcript began in (`backend::claude::start_folder`); `State::hello_in` keeps it over hellos without one.
     `/mod/review` (post, list, close for the calling session's project); `Shared.queue`/`queue_tx`,
     `publish_queue` (`save_queue`, then sends `QueueChanged`; lock order state, then queue); the sweep's `expire_queue` (deletes the dropped items' copies). A post's files are copied on a blocking thread before the locks; a replaced item's copies go after the post; `Shared.queue_files_dir`, swept of unnamed files on start. On start, a
     review notification for every unseen decision and problem in `queue.json`.
   - `src/server/queue.rs`: the review queue store: items by project and the poster's key, `q<n>` ids, the
     user's marks (seen, back, done), the last look, answers, lines new since the last seen, 48 h history of
-    cleared items; `queue.json` in the state dir (a corrupt one moved to `queue.json.bad`). A device's done mark stays on the item as `tell` until the poster has it (`untold`, `tell_sent`, `told`; close and a new post drop it; an item with one doesn't expire). `files_total_except`, `file_ids_of`, `file_ids`, `expired_file_ids`; `QueueError::QueueFull`.
+    cleared items; `queue.json` in the state dir (a corrupt one moved to `queue.json.bad`). `list`, `post`, `close` and the file totals also reach the caller's strays (open items it posted under another project); a post moves one to the project. A device's done mark stays on the item as `tell` until the poster has it (`untold`, `tell_sent`, `told`; close and a new post drop it; an item with one doesn't expire). `files_total_except`, `file_ids_of`, `file_ids`, `expired_file_ids`; `QueueError::QueueFull`.
   - `src/server/tells.rs`: tells posters of done marks: a loop that gathers the untold ones by `answer_target`,
     sends one prompt (`queue-done-<item>-<ms>`) `Config.tell_after` (90 s) after the oldest mark or the hub's
     start, and follows the command until told; a session that refused or lost it is left alone for 5 min. Takes

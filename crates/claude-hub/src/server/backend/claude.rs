@@ -3,12 +3,15 @@
 //! out by the mod in the session.
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use serde_json::Value;
 
 use super::super::start::StartConfig;
 use super::super::{Shared, exit, folders, picker, projects, short};
@@ -19,6 +22,8 @@ use crate::title::TitleReader;
 
 pub(in crate::server) const ID: &str = "claude";
 
+/// How much of a transcript is read for the folder it began in.
+const START_BYTES: u64 = 1024 * 1024;
 const TMUX_TIMEOUT: Duration = Duration::from_secs(10);
 /// Pane lines sent with `no_hello` and `untrusted`.
 const TAIL_LINES: usize = 15;
@@ -728,9 +733,64 @@ pub(in crate::server) fn is_bare(event: &ModEvent) -> bool {
         if r.door == "backfill" && r.role == Role::Assistant && r.blocks.is_empty())
 }
 
+/// The folder the session of `transcript` started in: the first `cwd` its lines name that the
+/// transcript's folder is named after, else the first. Reads the disk.
+pub(in crate::server) fn start_folder(transcript: &Path) -> Option<String> {
+    let mut head = Vec::new();
+    File::open(transcript)
+        .ok()?
+        .take(START_BYTES)
+        .read_to_end(&mut head)
+        .ok()?;
+    let folder = transcript.parent()?.file_name()?.to_str()?;
+    let named = |cwd: &str| {
+        cwd.chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .eq(folder.chars())
+    };
+    let mut first = None;
+    for line in head.split(|b| *b == b'\n') {
+        let Ok(line) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        let Some(cwd) = line.get("cwd").and_then(Value::as_str) else {
+            continue;
+        };
+        if named(cwd) {
+            return Some(cwd.to_string());
+        }
+        first.get_or_insert_with(|| cwd.to_string());
+    }
+    first
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn transcript(dir: &Path, folder: &str, cwds: &[&str]) -> PathBuf {
+        let folder = dir.join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut text = "{\"type\":\"mode\"}\nnot json\n".to_string();
+        for cwd in cwds {
+            text += &format!("{}\n", serde_json::json!({ "cwd": cwd }));
+        }
+        let path = folder.join("s.jsonl");
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_transcript_names_the_folder_it_began_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = transcript(dir.path(), "-w-a-b-c", &["/w/other", "/w/x"]);
+        assert_eq!(start_folder(&path).as_deref(), Some("/w/other"));
+        let path = transcript(dir.path(), "-w-my-repo--x", &["/w/other", "/w/my_repo/.x"]);
+        assert_eq!(start_folder(&path).as_deref(), Some("/w/my_repo/.x"));
+        let path = transcript(dir.path(), "-w-none", &[]);
+        assert_eq!(start_folder(&path), None);
+        assert_eq!(start_folder(&dir.path().join("gone.jsonl")), None);
+    }
 
     #[test]
     fn words_are_quoted_for_both_shells_or_refused() {

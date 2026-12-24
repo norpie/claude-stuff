@@ -576,6 +576,7 @@ mod tests {
             active_ms: None,
             tasks: Vec::new(),
             crons: Vec::new(),
+            project: None,
         }
     }
 

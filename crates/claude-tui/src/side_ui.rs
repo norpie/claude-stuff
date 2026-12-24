@@ -2043,6 +2043,7 @@ mod tests {
                 active_ms: None,
                 tasks: Vec::new(),
                 crons: Vec::new(),
+                project: None,
             },
             agents: Vec::new(),
             rows: Vec::new(),

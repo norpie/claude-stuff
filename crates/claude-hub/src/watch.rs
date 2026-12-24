@@ -2123,6 +2123,7 @@ mod tests {
             tasks: Vec::new(),
             crons: Vec::new(),
             role: None,
+            project: None,
         }
     }
 

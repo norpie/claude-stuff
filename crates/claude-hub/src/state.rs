@@ -938,6 +938,16 @@ impl State {
     }
 
     pub fn hello(&mut self, hello: Hello, now: u64) -> Vec<Numbered> {
+        self.hello_in(hello, None, now)
+    }
+
+    /// [`State::hello`] with the project of the folder the session started in, when known.
+    pub fn hello_in(
+        &mut self,
+        hello: Hello,
+        project: Option<QueueProject>,
+        now: u64,
+    ) -> Vec<Numbered> {
         let mut out = Vec::new();
         let machine = self.hub.machine.clone();
         let s = self
@@ -974,6 +984,7 @@ impl State {
                     tasks: Vec::new(),
                     crons: Vec::new(),
                     role: None,
+                    project: None,
                 },
                 agents: BTreeMap::new(),
                 rings: HashMap::new(),
@@ -1038,6 +1049,7 @@ impl State {
             info.repo_remote = None;
             info.branch = None;
         }
+        info.project = project.map(Box::new).or(info.project.take());
         info.cleared_from = hello.cleared_from.or(info.cleared_from.take());
         info.last_hello_ms = now;
         info.hellos += 1;

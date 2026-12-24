@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use crate::protocol::{
     GitCommit, GitCommitInfo, GitDiffRef, GitDiffSource, GitDiffText, GitFile, GitHead, GitLogPage,
-    GitRefKind, GitRefLabel, GitStatusInfo,
+    GitRefKind, GitRefLabel, GitStatusInfo, QueueProject,
 };
 
 pub const DEFAULT_LOG_LIMIT: u32 = 200;
@@ -275,6 +275,28 @@ pub fn identity(folder: &Path) -> Identity {
         remote: line(&["config", "--get", "remote.origin.url"]),
         branch: line(&["symbolic-ref", "--short", "--quiet", "HEAD"]),
     }
+}
+
+/// The project of the folder a session started in, which may be gone since. `hello_root` is the
+/// root the session's mod names: its spelling is kept when it is the same folder, so the ids of
+/// items without a remote stay. Runs git, blocking.
+pub fn project(machine: &str, start: &str, hello_root: Option<&str>) -> QueueProject {
+    let found = Path::new(start)
+        .ancestors()
+        .find(|a| a.is_dir())
+        .map(identity)
+        .unwrap_or_default();
+    let root = found.root.map(|root| {
+        hello_root
+            .filter(|h| {
+                matches!(
+                    (Path::new(h).canonicalize(), Path::new(&root).canonicalize()),
+                    (Ok(a), Ok(b)) if a == b
+                )
+            })
+            .map_or(root, str::to_string)
+    });
+    QueueProject::in_folder(machine, root.as_deref(), found.remote.as_deref(), start)
 }
 
 // ---- refs and the log ----

@@ -680,8 +680,9 @@ async fn mod_hello(
     if let Some(path) = &hello.transcript_path {
         sh.claude.transcript(&id, path);
     }
+    let project = started_in(&sh, &hello).await;
     let mut state = sh.state();
-    let out = state.hello(hello, now_ms());
+    let out = state.hello_in(hello, project, now_ms());
     if let Some((_, Event::SessionUpdated(info))) = out.first() {
         let again = if info.hellos > 1 { "again" } else { "first" };
         eprintln!(
@@ -699,6 +700,23 @@ async fn mod_hello(
         sh.publish_start(start);
     }
     Ok(reply(true))
+}
+
+/// The project of the folder the session started in: the hello's `start_dir`, else (an older
+/// mod) the folder its transcript began in. Called without the state lock, as it runs git.
+async fn started_in(sh: &Shared, hello: &Hello) -> Option<QueueProject> {
+    let machine = sh.hub.machine.clone();
+    let start_dir = hello.start_dir.clone().filter(|d| !d.is_empty());
+    let transcript = hello.transcript_path.clone();
+    let root = hello.repo_root.clone();
+    tokio::task::spawn_blocking(move || {
+        let start =
+            start_dir.or_else(|| claude::start_folder(Path::new(transcript.as_deref()?)))?;
+        Some(git::project(&machine, &start, root.as_deref()))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 async fn mod_events(
@@ -961,7 +979,9 @@ async fn mod_review(
         let Some((project_id, cwd)) = found else {
             return Ok(Json(ReviewReply::default()));
         };
-        let used = sh.queue().files_total_except(&project_id, key.trim());
+        let used = sh
+            .queue()
+            .files_total_except(&project_id, &req.session_id, key.trim());
         let budget = queue_files::MAX_FILES_TOTAL.saturating_sub(used);
         let dir = sh.queue_files_dir.clone();
         let made = tokio::task::spawn_blocking(move || {
@@ -1003,7 +1023,7 @@ async fn mod_review(
             default,
             options,
         } => {
-            let replaced = queue.file_ids_of(&project.id, key.trim());
+            let replaced = queue.file_ids_of(&project.id, &req.session_id, key.trim());
             let post = Post {
                 key,
                 kind,
@@ -1035,10 +1055,10 @@ async fn mod_review(
             }
         }
         ReviewAction::List => {
-            reply.items = queue.list(&project.id);
+            reply.items = queue.list(&project.id, &req.session_id);
             reply.last_opened_ms = queue.last_opened_ms();
         }
-        ReviewAction::Close { key } => match queue.close(&project.id, &key, now) {
+        ReviewAction::Close { key } => match queue.close(&project.id, &req.session_id, &key, now) {
             Ok(item) => {
                 eprintln!("queue {} closed {}", item.id, describe(&item));
                 let out = state.review_withdraw(&item.id, "seen");

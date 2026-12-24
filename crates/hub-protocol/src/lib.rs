@@ -817,6 +817,10 @@ pub struct SessionInfo {
     /// Set on a session that isn't an ordinary one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<SessionRole>,
+    /// The repo the session started in, as the hub found it; `cwd`, `repo_root` and `branch`
+    /// follow the shell. Boxed to keep `Event`'s variants close in size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<Box<QueueProject>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -922,14 +926,30 @@ pub struct QueueProject {
 }
 
 impl QueueProject {
+    /// The session's project: the one the hub found, else that of the folder in its last hello.
     pub fn of(info: &SessionInfo) -> QueueProject {
-        let path = info.repo_root.clone().unwrap_or_else(|| info.cwd.clone());
-        let name = project_name(info.repo_root.as_deref(), &info.cwd);
-        let id = info
-            .repo_remote
-            .as_deref()
+        info.project.as_deref().cloned().unwrap_or_else(|| {
+            QueueProject::in_folder(
+                &info.machine,
+                info.repo_root.as_deref(),
+                info.repo_remote.as_deref(),
+                &info.cwd,
+            )
+        })
+    }
+
+    /// The project of a folder: the repo at `repo_root` with its `origin`, else `cwd` alone.
+    pub fn in_folder(
+        machine: &str,
+        repo_root: Option<&str>,
+        remote: Option<&str>,
+        cwd: &str,
+    ) -> QueueProject {
+        let path = repo_root.unwrap_or(cwd).to_string();
+        let name = project_name(repo_root, cwd);
+        let id = remote
             .and_then(normalize_remote)
-            .unwrap_or_else(|| format!("path:{}:{}", info.machine, path));
+            .unwrap_or_else(|| format!("path:{machine}:{path}"));
         QueueProject { id, name, path }
     }
 }
@@ -2348,6 +2368,7 @@ mod tests {
             tasks: Vec::new(),
             crons: Vec::new(),
             role: None,
+            project: None,
         }
     }
 
@@ -2698,6 +2719,44 @@ mod tests {
             marked
         );
 
+        #[derive(Deserialize)]
+        struct OldSessionInfo {
+            session_id: String,
+        }
+        let old: OldSessionInfo = serde_json::from_value(value).unwrap();
+        assert_eq!(old.session_id, "s1");
+    }
+
+    #[test]
+    fn a_sessions_project_is_optional_both_ways() {
+        let value = serde_json::to_value(info()).unwrap();
+        assert!(value.get("project").is_none());
+        let old: SessionInfo = serde_json::from_value(value).unwrap();
+        assert_eq!(old.project, None);
+        assert_eq!(
+            QueueProject::of(&old),
+            QueueProject {
+                id: "path:m:/w".into(),
+                name: "w".into(),
+                path: "/w".into(),
+            }
+        );
+
+        let found = QueueProject {
+            id: "h/u/r".into(),
+            name: "r".into(),
+            path: "/r".into(),
+        };
+        let started = SessionInfo {
+            project: Some(Box::new(found.clone())),
+            ..info()
+        };
+        assert_eq!(QueueProject::of(&started), found);
+        let value = serde_json::to_value(&started).unwrap();
+        assert_eq!(
+            serde_json::from_value::<SessionInfo>(value.clone()).unwrap(),
+            started
+        );
         #[derive(Deserialize)]
         struct OldSessionInfo {
             session_id: String,

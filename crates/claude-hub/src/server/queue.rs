@@ -144,8 +144,8 @@ impl Queue {
         write_atomic(path, &bytes, 0o600)
     }
 
-    /// Adds an item, or updates the kept one with the same key in the same project. The flag is
-    /// true for a new item.
+    /// Adds an item, or updates the kept one with the same key in the same project, or else the
+    /// poster's stray with that key, which moves here. The flag is true for a new item.
     pub fn post(
         &mut self,
         project: QueueProject,
@@ -196,15 +196,12 @@ impl Queue {
             .collect();
 
         let new_total: u64 = post.files.iter().map(|f| f.size).sum();
-        if self.files_total_except(&project.id, &key) + new_total > MAX_FILES_TOTAL {
+        if self.files_total_except(&project.id, session_id, &key) + new_total > MAX_FILES_TOTAL {
             return Err(QueueError::QueueFull);
         }
 
-        let existing = self
-            .items
-            .iter_mut()
-            .find(|s| s.item.project.id == project.id && s.item.key == key);
-        if let Some(stored) = existing {
+        if let Some(at) = self.replaced_by(&project.id, session_id, &key) {
+            let stored = &mut self.items[at];
             let item = &mut stored.item;
             item.project = project;
             item.kind = post.kind;
@@ -265,23 +262,37 @@ impl Queue {
         Ok((item, true))
     }
 
-    /// The bytes of every item's files but the one with this key in this project, which a post
-    /// would replace.
-    pub fn files_total_except(&self, project_id: &str, key: &str) -> u64 {
+    /// The item a post by `session` with this key updates: the project's, else the stray.
+    fn replaced_by(&self, project_id: &str, session: &str, key: &str) -> Option<usize> {
         self.items
             .iter()
-            .filter(|s| !(s.item.project.id == project_id && s.item.key == key))
-            .flat_map(|s| &s.item.files)
+            .position(|s| s.item.project.id == project_id && s.item.key == key)
+            .or_else(|| self.stray(project_id, session, key))
+    }
+
+    fn stray(&self, project_id: &str, session: &str, key: &str) -> Option<usize> {
+        self.items
+            .iter()
+            .position(|s| s.is_stray(project_id, session) && s.item.key == key)
+    }
+
+    /// The bytes of every item's files but those of the one a post with this key would replace.
+    pub fn files_total_except(&self, project_id: &str, session: &str, key: &str) -> u64 {
+        let replaced = self.replaced_by(project_id, session, key);
+        self.items
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| Some(*at) != replaced)
+            .flat_map(|(_, s)| &s.item.files)
             .map(|f| f.size)
             .sum()
     }
 
-    /// The ids of the copies of the item with this key in this project.
-    pub fn file_ids_of(&self, project_id: &str, key: &str) -> Vec<String> {
-        self.items
-            .iter()
-            .filter(|s| s.item.project.id == project_id && s.item.key == key)
-            .flat_map(|s| s.item.files.iter().map(|f| f.id.clone()))
+    /// The ids of the copies of the item a post with this key would replace.
+    pub fn file_ids_of(&self, project_id: &str, session: &str, key: &str) -> Vec<String> {
+        self.replaced_by(project_id, session, key)
+            .into_iter()
+            .flat_map(|at| self.items[at].item.files.iter().map(|f| f.id.clone()))
             .collect()
     }
 
@@ -302,12 +313,12 @@ impl Queue {
             .collect()
     }
 
-    /// The project's items, in queue order.
-    pub fn list(&self, project_id: &str) -> Vec<QueueItem> {
+    /// The project's items and the session's strays, in queue order.
+    pub fn list(&self, project_id: &str, session: &str) -> Vec<QueueItem> {
         let mut out: Vec<QueueItem> = self
             .items
             .iter()
-            .filter(|s| s.item.project.id == project_id)
+            .filter(|s| s.item.project.id == project_id || s.is_stray(project_id, session))
             .map(|s| s.item.clone())
             .collect();
         out.sort_by(by_order);
@@ -341,15 +352,22 @@ impl Queue {
     pub fn close(
         &mut self,
         project_id: &str,
+        session: &str,
         key: &str,
         now: u64,
     ) -> Result<QueueItem, QueueError> {
         let key = key.trim();
-        let stored = self
+        // An open item of the project, else the open stray, else the project's cleared one.
+        let own = self
             .items
-            .iter_mut()
-            .find(|s| s.item.project.id == project_id && s.item.key == key)
+            .iter()
+            .position(|s| s.item.project.id == project_id && s.item.key == key);
+        let at = own
+            .filter(|at| self.items[*at].item.cleared_ms.is_none())
+            .or_else(|| self.stray(project_id, session, key))
+            .or(own)
             .ok_or(QueueError::UnknownItem)?;
+        let stored = &mut self.items[at];
         let item = &mut stored.item;
         if item.done_ms.is_none() {
             item.done_ms = Some(now);
@@ -478,6 +496,13 @@ impl Queue {
 }
 
 impl Stored {
+    /// An open item the session posted under another project.
+    fn is_stray(&self, project_id: &str, session: &str) -> bool {
+        self.item.cleared_ms.is_none()
+            && self.item.session_id == session
+            && self.item.project.id != project_id
+    }
+
     fn is_expired(&self, now: u64) -> bool {
         self.tell.is_none()
             && self
@@ -615,7 +640,7 @@ mod tests {
         let (other, new) = q
             .post(
                 project("host/u/other"),
-                "s1",
+                "s2",
                 "m",
                 post("k", QueueKind::Done, ""),
                 2,
@@ -623,8 +648,8 @@ mod tests {
             .unwrap();
         assert!(new);
         assert_eq!(other.id, "q2");
-        assert_eq!(q.list("host/u/r").len(), 1);
-        assert_eq!(q.list("host/u/other").len(), 1);
+        assert_eq!(q.list("host/u/r", "s9").len(), 1);
+        assert_eq!(q.list("host/u/other", "s9").len(), 1);
         assert_eq!(q.items().len(), 2);
     }
 
@@ -735,7 +760,7 @@ mod tests {
         assert_eq!(done.cleared_ms, Some(3));
         assert_eq!(done.seen_ms, Some(2));
 
-        let closed = q.close("host/u/r", "b", 4).unwrap();
+        let closed = q.close("host/u/r", "s9", "b", 4).unwrap();
         assert_eq!(closed.done_by.as_deref(), Some("lead"));
         assert_eq!(closed.cleared_ms, Some(4));
         assert_eq!(closed.seen_ms, None);
@@ -747,7 +772,7 @@ mod tests {
         add(&mut q, "d", QueueKind::Decision, "x", 1);
         add(&mut q, "p", QueueKind::Problem, "y", 1);
         for key in ["d", "p"] {
-            let closed = q.close("host/u/r", key, 3).unwrap();
+            let closed = q.close("host/u/r", "s9", key, 3).unwrap();
             assert_eq!(closed.done_by.as_deref(), Some("lead"));
             assert_eq!((closed.cleared_ms, closed.answer), (Some(3), None));
         }
@@ -769,7 +794,10 @@ mod tests {
             q.mark("q1", QueueMark::Done, "p", 2),
             Err(QueueError::NotAction)
         );
-        assert_eq!(q.close("host/u/r", "zz", 2), Err(QueueError::UnknownItem));
+        assert_eq!(
+            q.close("host/u/r", "s9", "zz", 2),
+            Err(QueueError::UnknownItem)
+        );
         assert_eq!(
             q.mark("q9", QueueMark::Seen, "p", 2),
             Err(QueueError::UnknownItem)
@@ -807,7 +835,7 @@ mod tests {
             before
         );
         assert_eq!(q.items()[0].id, "q2");
-        assert_eq!(q.list("host/u/r")[1].id, "q1");
+        assert_eq!(q.list("host/u/r", "s9")[1].id, "q1");
     }
 
     fn file(id: &str, size: u64) -> QueueFile {
@@ -846,9 +874,9 @@ mod tests {
             .unwrap();
         assert!(!new);
         assert_eq!(item.files[0].id, "f3");
-        assert_eq!(q.files_total_except("host/u/r", "a"), 0);
-        assert_eq!(q.files_total_except("host/u/r", "other"), big);
-        assert_eq!(q.file_ids_of("host/u/r", "a"), ["f3"]);
+        assert_eq!(q.files_total_except("host/u/r", "s9", "a"), 0);
+        assert_eq!(q.files_total_except("host/u/r", "s9", "other"), big);
+        assert_eq!(q.file_ids_of("host/u/r", "s9", "a"), ["f3"]);
         // A post without files drops them.
         let (item, _) = q.post(p(), "s", "m", with_files("a", vec![]), 4).unwrap();
         assert!(item.files.is_empty());
@@ -1124,7 +1152,7 @@ mod tests {
         let mut q = Queue::default();
         add(&mut q, "a", QueueKind::Action, "x", 1);
         q.mark("q1", QueueMark::Done, "phone", 2).unwrap();
-        q.close("host/u/r", "a", 3).unwrap();
+        q.close("host/u/r", "s9", "a", 3).unwrap();
         assert!(q.untold().is_empty());
 
         add(&mut q, "a", QueueKind::Action, "y", 4);
@@ -1191,6 +1219,87 @@ mod tests {
         assert!(!q.told("q1", 1));
         assert!(!q.tell_sent("q1", 1, true));
         assert_eq!(q.untold().len(), 1);
+    }
+
+    /// `s1`'s items `a` (with a file) and `b`, filed under `host/u/notes`.
+    fn misfiled() -> Queue {
+        let mut q = Queue::default();
+        let notes = || project("host/u/notes");
+        q.post(notes(), "s1", "m", with_files("a", vec![file("f1", 5)]), 1)
+            .unwrap();
+        q.post(notes(), "s1", "m", post("b", QueueKind::Action, "x"), 2)
+            .unwrap();
+        q
+    }
+
+    fn keys(items: Vec<QueueItem>) -> Vec<String> {
+        items.into_iter().map(|i| i.key).collect()
+    }
+
+    #[test]
+    fn a_session_lists_the_open_items_it_posted_elsewhere() {
+        let mut q = misfiled();
+        add(&mut q, "c", QueueKind::Done, "", 3);
+        assert_eq!(keys(q.list("host/u/r", "s1")), ["a", "b", "c"]);
+        assert_eq!(keys(q.list("host/u/r", "s2")), ["c"]);
+        q.mark("q1", QueueMark::Seen, "p", 4).unwrap();
+        assert_eq!(keys(q.list("host/u/r", "s1")), ["b", "c"]);
+    }
+
+    #[test]
+    fn a_post_moves_the_posters_stray_to_its_project() {
+        let mut q = misfiled();
+        assert_eq!(q.files_total_except("host/u/r", "s1", "a"), 0);
+        assert_eq!(q.file_ids_of("host/u/r", "s1", "a"), ["f1"]);
+        assert_eq!(q.files_total_except("host/u/r", "s2", "a"), 5);
+        assert!(q.file_ids_of("host/u/r", "s2", "a").is_empty());
+
+        let (item, new) = q
+            .post(
+                project("host/u/r"),
+                "s2",
+                "m",
+                post("a", QueueKind::Done, ""),
+                3,
+            )
+            .unwrap();
+        assert!(new);
+        assert_eq!(item.id, "q3");
+        let item = add(&mut q, "b", QueueKind::Action, "y", 4);
+        assert_eq!(
+            (item.id.as_str(), item.project.id.as_str()),
+            ("q2", "host/u/r")
+        );
+        assert_eq!(keys(q.list("host/u/notes", "s9")), ["a"]);
+    }
+
+    #[test]
+    fn close_takes_the_open_item_then_the_stray_then_the_cleared_one() {
+        let mut q = misfiled();
+        assert_eq!(
+            q.close("host/u/r", "s2", "a", 3),
+            Err(QueueError::UnknownItem)
+        );
+        add(&mut q, "b", QueueKind::Action, "own", 3);
+        // `add` moved the stray `b` here; `a` is still one.
+        assert_eq!(q.close("host/u/r", "s1", "a", 4).unwrap().id, "q1");
+        assert_eq!(
+            q.close("host/u/r", "s1", "a", 5),
+            Err(QueueError::UnknownItem)
+        );
+
+        let mut q = misfiled();
+        q.post(
+            project("host/u/r"),
+            "s2",
+            "m",
+            post("b", QueueKind::Action, "z"),
+            3,
+        )
+        .unwrap();
+        assert_eq!(q.close("host/u/r", "s1", "b", 4).unwrap().id, "q3");
+        assert_eq!(q.close("host/u/r", "s1", "b", 5).unwrap().id, "q2");
+        assert_eq!(q.close("host/u/r", "s1", "b", 6).unwrap().id, "q3");
     }
 
     #[test]
