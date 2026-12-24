@@ -6,7 +6,7 @@ description: >-
   to a given spec, a mechanical change across files, notes from a finished investigation, a diff checked
   against a list, a measurement series run as written).
 model: claude-sonnet-5-6
-autoCompactWindow: 350000
+autoCompactWindow: 250000
 effort: medium
 isolation: worktree
 disallowedTools: Agent

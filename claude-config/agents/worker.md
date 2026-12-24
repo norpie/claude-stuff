@@ -4,7 +4,7 @@ description: >-
   Implements a planned piece of this repo (a milestone stage, a tool, a subsystem) with its tests, in its own
   worktree, from a brief file. Use for work that takes hours and can proceed without the lead.
 model: claude-opus-5-6
-autoCompactWindow: 350000
+autoCompactWindow: 250000
 effort: medium
 isolation: worktree
 hooks:
@@ -49,7 +49,10 @@ output; ky-components, 12-10: seven fault-fixing workers made 9 to 24 edits each
 
 With a coder: start one (`subagent_type: coder`) with the brief's path, your branch, your agent id (the
 `agent-<id>` in your worktree's path, without `agent-`) and step 1, and resume the
-same coder (`SendMessage`) with each next step, so it keeps its worktree and build. After each step, review its
+same coder (`SendMessage`) with each next step, so it keeps its worktree and build. Once it is past about 200k tokens (its
+finish notice's `subagent_tokens`), start a fresh coder for the next step instead, after fast-forwarding your branch to the
+old one's and removing its worktree and branch. (all repos, 12-24: 41% of worker and coder turns in four hours ran above
+200k, each turn paying for the whole context again.) After each step, review its
 diff and check, and fast-forward your branch to the coder's. Where the notes are still in the code repo, commit your
 notes on the step only after that, since the coder rebases onto your branch before the next one. When a result surprises you, find the cause yourself rather
 than asking the coder why, then correct the step in the brief and resend it, or take it over. Remove the coder's
