@@ -263,6 +263,19 @@ hold "machine.lock.$holder.holder" "$holder" "$ticks" 5 "--build cargo build "
 wait_for "machine.lock.$waiter.waiter" 5 "--build cargo test "
 [[ -z $(lock_report) ]] || fail "a wait of 5 minutes isn't reported, got: $(lock_report)"
 ok "a wait of 5 minutes isn't reported"
+for mode in quiet load; do
+    wait_for "machine.lock.$waiter.waiter" 29 "--$mode python bench.py "
+    [[ -z $(lock_report) ]] || fail "a --$mode run's 29 minute wait for the machine isn't reported, got: $(lock_report)"
+    wait_for "machine.lock.$waiter.waiter" 31 "--$mode python bench.py "
+    lock_report | grep -q "^lock: waited 31 min for the machine: .*--$mode" ||
+        fail "a --$mode run's 31 minute wait for the machine is reported, got: $(lock_report)"
+done
+ok "a --quiet or --load run's wait for the machine is reported from 30 minutes"
+rm -f "$locks"/*.waiter
+wait_for "need-gpu.lock.$waiter.waiter" 12 "--quiet --need=gpu python bench.py "
+lock_report | grep -q "^lock: waited 12 min for gpu: " ||
+    fail "a --quiet run's 12 minute wait for a resource is reported, got: $(lock_report)"
+ok "a --quiet run's wait for a resource is reported from 10 minutes"
 
 state=$XDG_RUNTIME_DIR/workflow-checkin
 sfile=$state/cpu.$holder.$ticks

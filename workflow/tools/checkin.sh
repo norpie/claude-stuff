@@ -6,7 +6,8 @@
 # Checks: files two worktrees both changed; low free disk; agents started from this repo's sessions in the last
 # day that may be stuck (working with no transcript write for 20 minutes), waiting on their own background work
 # past 45 minutes, or stopped 10 minutes with their branch not in main; `workflow-lock` holds, in any repo, past
-# 10 minutes (15 for `--build`), runs waiting for a lock 10 minutes or more, and machine or `--first` holds whose
+# 10 minutes (15 for `--build`), runs waiting for a lock 10 minutes or more (30 for a `--quiet` or `--load` run
+# waiting for the machine), and machine or `--first` holds whose
 # processes have used no CPU for 10 minutes (its CPU readings are kept in $XDG_RUNTIME_DIR/workflow-checkin);
 # `workflow-slots` held by this repo while none of its agents run, and the machine at its slot cap; in a repo whose
 # notes are in the notes repo, files there left uncommitted and not written for 30 minutes (deleted ones at once); and,
@@ -178,13 +179,16 @@ hold_limit_of() {
 # A run that holds one lock while it waits for another has a waiter record and isn't flagged. Once it stops
 # waiting, the hold counts from its newest holder record, written when its last lock was taken.
 locks=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/workflow-locks
-declare -A hold_mtime=() hold_line=() hold_limit=() hold_waits=() waiter_pid=() waiter_desc=()
+declare -A hold_mtime=() hold_line=() hold_limit=() hold_waits=() waiter_pid=() waiter_desc=() waiter_limit=()
 declare -A hold_who=() hold_what=() hold_machine=() hold_first=()
 for file in "$locks"/*.waiter; do
     { mapfile -t f <"$file"; } 2>/dev/null || continue
     ((${#f[@]} >= 6)) && [[ $(start_ticks "${f[0]}") == "${f[1]}" ]] || continue
     hold_waits[${f[0]}]=1
     waiter_pid[$file]=${f[0]}
+    waiter_limit[$file]=10
+    # lock.sh lets builds go before these for up to 20 minutes, and then the running ones end first.
+    if [[ ${file##*/} == machine.lock.* && ${f[5]} =~ ^--(quiet|load)\  ]]; then waiter_limit[$file]=30; fi
     waiter_desc[$file]="${f[2]}, session \"${f[3]}\", pid ${f[0]}: ${f[5]:0:160}"
 done
 for file in "$locks"/*.lock.*.holder; do
@@ -260,11 +264,11 @@ for sfile in "$state"/cpu.*; do
     [[ $(start_ticks "${name%%.*}") == "${name#*.}" ]] || rm -f -- "$sfile"
 done
 
-# A run that has waited 10 minutes or more for a lock is reported with the live holders of that lock. The limit shown
-# is the one lock.sh sets from the holder's options.
+# A run that has waited too long for a lock is reported with the live holders of that lock. The limit shown is the one
+# lock.sh sets from the holder's options.
 for file in "${!waiter_pid[@]}"; do
     waited=$(((now - $(stat -c %Y "$file" 2>/dev/null || echo "$now")) / 60))
-    ((waited >= 10)) || continue
+    ((waited >= waiter_limit[$file])) || continue
     want=${file##*/}
     want=${want%."${waiter_pid[$file]}".waiter}
     what=${want%.lock}
