@@ -1,7 +1,7 @@
 //! Vim keys and focus helpers over tuidom's components.
 
 use tuidom::{Document, NodeId};
-use tuidom_ui::{NodeRef, Signal, effect, state, untracked};
+use tuidom_ui::NodeRef;
 
 /// Whether `node` is `ancestor` or below it.
 pub fn within(doc: &Document, node: NodeId, ancestor: NodeId) -> bool {
@@ -47,30 +47,13 @@ pub fn focus_wrapped(wrapper: NodeRef) {
     }
 }
 
-/// A condition for an `if` or `match` in a view whose content can hold the focus.
-///
-/// tuidom (1be553f) can rerun a block that reads a derived although the derived's value stayed the
-/// same, when another thread writes one of its sources during a flush. The block then builds its
-/// content anew and the focus in it is lost. A signal reruns its readers only on a new value.
-pub fn steady<T, F>(compute: F) -> Signal<T>
-where
-    T: PartialEq + Send + Sync + 'static,
-    F: Fn() -> T + Send + Sync + 'static,
-{
-    let value = state(untracked(&compute));
-    effect(move || value.set(compute()));
-    value
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use tuidom_ui::testing::Harness;
-    use tuidom_ui::{View, component, derived, view};
-
-    use super::*;
+    use tuidom_ui::{View, component, derived, state, view};
 
     static BUILDS: AtomicUsize = AtomicUsize::new(0);
 
@@ -81,7 +64,7 @@ mod tests {
     }
 
     #[test]
-    fn a_steady_condition_keeps_its_content_when_another_thread_writes_during_a_flush() {
+    fn a_derived_condition_keeps_its_content_when_another_thread_writes_during_a_flush() {
         let armed = Arc::new(AtomicBool::new(false));
         let source = Arc::new(Mutex::new(None));
         let mut h = {
@@ -90,7 +73,7 @@ mod tests {
                 let revision = state(0u64);
                 *source.lock().unwrap() = Some(revision);
                 let label = derived(move || revision.get().to_string());
-                let shown = steady(move || {
+                let shown = derived(move || {
                     let shown = !label.get().is_empty();
                     if armed.swap(false, Ordering::Relaxed) {
                         std::thread::spawn(move || revision.set(2)).join().unwrap();
