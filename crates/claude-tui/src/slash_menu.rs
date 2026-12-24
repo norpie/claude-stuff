@@ -25,6 +25,28 @@ fn hint(c: &SlashCommand) -> String {
     }
 }
 
+/// The commands this client answers itself, with its model menu.
+fn picker_commands() -> [SlashCommand; 2] {
+    [
+        ("model", "Switch this session's model"),
+        ("effort", "Switch this session's effort"),
+    ]
+    .map(|(name, description)| SlashCommand {
+        name: name.into(),
+        description: description.into(),
+        source: "builtin".into(),
+        plugin: None,
+        skill: false,
+    })
+}
+
+/// `commands` headed by `/model` and `/effort`, which replace any of the same name.
+pub fn with_pickers(mut commands: Vec<SlashCommand>) -> Vec<SlashCommand> {
+    let own = picker_commands();
+    commands.retain(|c| own.iter().all(|o| o.name != c.name));
+    own.into_iter().chain(commands).collect()
+}
+
 /// The menu rows for `commands`: `/name` with its hint. The list lays the hints out and cuts them
 /// to the screen.
 pub fn items_for(commands: &[SlashCommand]) -> Vec<MenuItem> {
@@ -80,6 +102,13 @@ mod tests {
         c.skill = false;
         c.plugin = Some("diffs".into());
         assert_eq!(hints(&[c])[0], "Pings  diffs");
+    }
+
+    #[test]
+    fn the_pickers_come_first_and_once() {
+        let listed = vec![cmd("ping", "Pings"), cmd("model", "Another")];
+        let names: Vec<String> = with_pickers(listed).into_iter().map(|c| c.name).collect();
+        assert_eq!(names, ["model", "effort", "ping"]);
     }
 
     #[test]

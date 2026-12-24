@@ -1286,7 +1286,7 @@ impl Session {
     }
 
     /// A menu row was picked: `/name ` goes in the box, or the command is sent when the box
-    /// already holds exactly `/name`.
+    /// already holds exactly `/name`. `/model` and `/effort` open the model menu either way.
     fn choose_command(&self, menu: &Menu, at: usize) {
         let (Menu::Items(list), Some(t)) = (menu, untracked(|| self.open.get())) else {
             return;
@@ -1301,6 +1301,7 @@ impl Session {
             }
         } else {
             self.prompt.text.set(format!("/{} ", command.name));
+            self.take_picker_command();
         }
     }
 

@@ -20,7 +20,7 @@ use crate::nav;
 use crate::render::Line;
 use crate::requests::Reply;
 use crate::session_ui::Target;
-use crate::slash_menu::query_of as slash_query_of;
+use crate::slash_menu::{query_of as slash_query_of, with_pickers};
 
 /// How long to wait before asking again for a session's commands that failed or weren't there.
 const RETRY_MS: u64 = 30_000;
@@ -386,10 +386,11 @@ impl PromptBox {
         let want = Want::SlashCommands {
             session_id: target.session_id.clone(),
         };
-        match self
-            .sessions
-            .read(|s| s.request(&target.hub_id, &want).cloned())
-        {
+        let (reply, switches) = self.sessions.read(|s| {
+            let switching = s.switching(&target.hub_id, &target.session_id);
+            (s.request(&target.hub_id, &want).cloned(), switching.is_ok())
+        });
+        let menu = match reply {
             None | Some(Reply::Waiting) => Menu::Loading,
             Some(Reply::Failed(reason)) => Menu::Message(format!("No commands ({reason})")),
             Some(Reply::Answered(msg)) => match *msg {
@@ -400,6 +401,11 @@ impl PromptBox {
                 },
                 _ => Menu::Hidden,
             },
+        };
+        match menu {
+            Menu::Items(list) if switches => Menu::Items(with_pickers(list)),
+            Menu::Message(_) if switches => Menu::Items(with_pickers(Vec::new())),
+            menu => menu,
         }
     }
 

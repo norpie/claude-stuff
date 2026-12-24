@@ -151,6 +151,9 @@ async fn the_slash_menu_filters_completes_and_runs_a_command() {
     h.type_text("i");
     h.type_text("/");
     wait_for(&mut h, "Charts", true).await;
+    // This session can't switch its model.
+    assert!(!h.screen().contains("/model"), "{}", h.screen());
+    assert!(!h.screen().contains("/effort"), "{}", h.screen());
     h.type_text("pi");
     wait_for(&mut h, "Pings", true).await;
     assert!(!h.screen().contains("dataviz"), "{}", h.screen());
@@ -591,10 +594,51 @@ async fn the_model_menu_switches_by_key_and_by_slash_model() {
     // `/model` opens the menu instead of being sent, and Esc closes it without sending.
     h.type_text("i");
     h.type_text("/model");
+    // Listed though the mod sent no commands.
+    wait_for(&mut h, "Switch this session's model", true).await;
     h.press(KeyCode::Enter);
     wait_for(&mut h, "Model · This session only", true).await;
     h.press(KeyCode::Esc);
     wait_for(&mut h, "Model · This session only", false).await;
+    hub.poll_empty("s1").await;
+    hub.handle.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn choosing_model_or_effort_in_the_slash_menu_opens_the_model_menu() {
+    let hub = common::start("testbox").await;
+    let tmux = format!("{},1,0", hub.socket.with_file_name("no-tmux").display());
+    let body = json!({"session_id": "s1", "cwd": "/work/alpha", "branch": "main",
+        "mod_version": "0.17.0", "started_ms": 1, "commands": true, "set_model": true,
+        "tmux_pane": "%99999", "tmux": tmux, "model": "claude-opus-5-6", "effort": "high"});
+    let (status, _) = common::post(&hub.socket, "/mod/hello", body).await;
+    assert_eq!(status, 200);
+    hub.say("s1", "u1", None, "user", "hello there").await;
+    hub.slash_commands("s1", &[("ping", "Pings", false)]).await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let mut h = mount_at(dir.path(), WIDTH);
+    wait_for(&mut h, "alpha", true).await;
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "Message the session", true).await;
+    h.type_text("i");
+    for (typed, other, key) in [
+        ("mo", "Switch this session's effort", KeyCode::Enter),
+        ("ef", "Switch this session's model", KeyCode::Tab),
+    ] {
+        h.type_text("/");
+        wait_for(&mut h, "Pings", true).await;
+        wait_for(&mut h, "Switch this session's model", true).await;
+        wait_for(&mut h, "Switch this session's effort", true).await;
+        eprintln!("{}", h.screen());
+        h.type_text(typed);
+        wait_for(&mut h, other, false).await;
+        h.press(key);
+        wait_for(&mut h, "Model · This session only", true).await;
+        h.press(KeyCode::Esc);
+        wait_for(&mut h, "Model · This session only", false).await;
+        wait_for(&mut h, "Message the session", true).await;
+    }
     hub.poll_empty("s1").await;
     hub.handle.stop().await;
 }
