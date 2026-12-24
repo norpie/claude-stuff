@@ -9,7 +9,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "${tmp:?}"' EXIT
 export HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run XDG_STATE_HOME=$tmp/state TZ=UTC
 export WORKFLOW_REPOS_DIR=$tmp/repos WORKFLOW_NOTES_DIR=$tmp/repos/notes WORKFLOW_ORCHESTRATOR_DIR=$tmp/data
-export WORKFLOW_OVERVIEW_BIN=$tmp/bin WORKFLOW_OVERVIEW_PROC=$tmp/proc
+export WORKFLOW_OVERVIEW_BIN=$tmp/bin WORKFLOW_OVERVIEW_PROC=$tmp/proc WORKFLOW_OVERVIEW_SHM=$tmp/shm
 # So that a busy machine fails no part.
 export WORKFLOW_OVERVIEW_PART_SECONDS=120
 export GIT_CONFIG_GLOBAL=$tmp/gitconfig GIT_CONFIG_NOSYSTEM=1
@@ -48,7 +48,7 @@ one_new() { # <what> <pattern>
     ok "$1"
 }
 
-mkdir -p "$HOME/.claude/sessions" "$tmp"/{run/workflow-locks,state/claude-usage,repos,data,bin,proc/pressure,panes,answers}
+mkdir -p "$HOME/.claude/sessions" "$tmp"/{run/workflow-locks,state/claude-usage,repos,data,bin,proc/pressure,panes,answers,shm}
 printf '[user]\nname=t\nemail=t@example.org\n[init]\ndefaultBranch=main\n' >"$GIT_CONFIG_GLOBAL"
 
 # Each stand-in prints its file in answers/, or fails when there is none.
@@ -60,7 +60,7 @@ stand_in workflow-slots slots
 stand_in workflow-checkin checkin
 stand_in workflow-projects projects
 stand_in nproc nproc
-stand_in df df
+stand_in df '"df$([[ ${!#} != "$WORKFLOW_OVERVIEW_SHM" ]] || echo .shm)"'
 stand_in systemctl '"syncthing.$([[ $1 == --user ]] && echo user || echo system)"'
 printf '#!%s\nfor id; do :; done\ncat "%s/panes/$id"\n' "$BASH" "$tmp" >"$tmp/bin/tmux"
 chmod +x "$tmp/bin/tmux"
@@ -102,6 +102,10 @@ machine() { # <load> <cpu pressure> <memory GB> <disk GB> [<I/O pressure>]
     printf 'MemTotal: %s kB\nMemAvailable: %s kB\n' "$mem_total" $(($3 * 1048576 + 1000)) >"$tmp/proc/meminfo"
     printf 'Avail\n %sG\n' "$4" >"$tmp/answers/df"
 }
+shm() { # <GB used>
+    printf 'Used\n %sK\n' $(($1 * 1048576 + 1000)) >"$tmp/answers/df.shm"
+}
+shm 0
 usage() { # <weekly percent> <its reset> [<fetched>]
     jq -n --argjson percent "$1" --arg resets "$2" --arg fetched "${3:-2026-03-04T12:00:00.123Z}" '{snapshot: {fetched_at: $fetched,
         limits: [{kind: "session", group: "session", label: "Session", percent: 99, resets_at: null},
@@ -478,6 +482,43 @@ machine 30 80 7 90
 one_new "the load is up" 'builds: none waits long beside idle cores any more$'
 rm "$locks/machine.lock.21.waiter"
 ok "builds waiting beside idle cores"
+
+# /dev/shm.
+mkdir "$tmp/shm/sub" "$tmp/shm/closed"
+head -c 2097152 /dev/zero >"$tmp/shm/sub/a big one"
+head -c 4096 /dev/zero >"$tmp/shm/small"
+truncate -s 10G "$tmp/shm/sparse"
+chmod 000 "$tmp/shm/closed"
+shm 3
+silent "3 GB in /dev/shm"
+hasnt "3 GB in /dev/shm, the view" "$("$overview")" '/dev/shm'
+shm 4
+got=$("$overview")
+has "a full /dev/shm in the view" "$got" '^  /dev/shm: 4 GB used, the largest file sub/a big one with 0 GB$'
+hasnt "a folder in /dev/shm that can't be read" "$got" "can't be read"
+one_new "a full /dev/shm" '/dev/shm: 4 GB used, past the limit of 4; the largest file is sub/a big one with 0 GB$'
+shm 3
+silent "3 GB after 4 in /dev/shm"
+shm 2
+one_new "/dev/shm back" '/dev/shm: 2 GB used, back from past the limit of 4$'
+head -c 4194304 /dev/zero >"$tmp/shm/two"$'\n'"lines"
+shm 4
+has "a newline in the name" "$("$overview")" '^  /dev/shm: 4 GB used, the largest file two lines with 0 GB$'
+chmod 700 "$tmp/shm/closed"
+rm -r "${tmp:?}/shm"
+mkdir "$tmp/shm"
+shm 5
+has "no file to name, the view" "$("$overview")" '^  /dev/shm: 5 GB used$'
+one_new "no file to name in /dev/shm" '/dev/shm: 5 GB used, past the limit of 4$'
+shm 2
+"$overview" --seen >/dev/null
+rmdir "$tmp/shm"
+shm 9
+silent "no /dev/shm"
+got=$("$overview")
+hasnt "no /dev/shm, the view" "$got" "/dev/shm|can't be read"
+shm 0
+ok "/dev/shm"
 
 # A part that can't be read says so, and the others still print.
 mv "$tmp/answers/slots" "$tmp/slots-away"

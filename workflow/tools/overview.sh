@@ -27,6 +27,7 @@ New too: builds that have waited over 5 min while the 1-minute load is under the
 is over 3 min and the load under 1.25 times the cores; and a quiet or load run that has held builds back over 3 min.
 The memory limit is 16% of the machine's memory and the way back 22.4%, each to the nearest GB (10 and 14 GB of 64).
 With less than the limit available, the largest process is named, with its folder and Claude session.
+New too: /dev/shm holding 4 GB or more, until it is under 3 GB, with the largest file in it.
 
 It changes nothing it looks at. The record is in $XDG_RUNTIME_DIR/workflow-overview.
 EOF
@@ -37,10 +38,11 @@ bad_usage() {
     exit 2
 }
 
-# For the tests: commands to use before the real ones, the clock, /proc and a part's time limit.
+# For the tests: commands to use before the real ones, the clock, /proc, /dev/shm and a part's time limit.
 [[ -z ${WORKFLOW_OVERVIEW_BIN-} ]] || PATH=$WORKFLOW_OVERVIEW_BIN:$PATH
 now=${WORKFLOW_OVERVIEW_NOW:-$(date +%s)}
 proc=${WORKFLOW_OVERVIEW_PROC:-/proc}
+shm=${WORKFLOW_OVERVIEW_SHM:-/dev/shm}
 # Under the 30 s the hub mod gives the whole run.
 part_seconds=${WORKFLOW_OVERVIEW_PART_SECONDS:-20}
 
@@ -59,6 +61,8 @@ unpushed_minutes=45
 # Of MemTotal, each rounded to the nearest GB.
 memory_low_permille=160
 memory_calm_permille=224
+shm_high_gb=4
+shm_calm_gb=3
 # These depend on the machine.
 disk_fall_gb=10
 disk_low_gb=(250 150 75)
@@ -398,9 +402,17 @@ largest_process() {
     printf '%s\n' "${line//$'\n'/ }"
 }
 
+# By blocks on disk, so that a sparse file counts only what it takes up.
+largest_file() { # <folder>
+    local blocks path
+    # A folder that can't be read or a file that vanishes leaves the others.
+    IFS=' ' read -r -d '' blocks path < <(find "$1" -xdev -type f -printf '%b %P\0' 2>/dev/null | sort -z -rn 2>/dev/null) || return 0
+    printf '%s with %s GB' "${path//[$'\t\n']/ }" $((blocks / 2097152))
+}
+
 part_machine() {
     local cores one five fifteen cpu10 cpu300 io10 io300 total available free before largest='' more=''
-    local memory_low_gb memory_calm_gb
+    local memory_low_gb memory_calm_gb used shm_gb='' file='' shm_more=''
     cores=$(nproc)
     read -r one five fifteen _ <"$proc/loadavg"
     read -r cpu10 cpu300 < <(sed -nE 's/^some avg10=([0-9]+).* avg300=([0-9]+).*/\1 \2/p' "$proc/pressure/cpu")
@@ -412,16 +424,30 @@ part_machine() {
     [[ -n $cpu300 && -n $io300 && -n $available && -n $free ]]
     memory_low_gb=$(((total * memory_low_permille + 524288000) / 1048576000))
     memory_calm_gb=$(((total * memory_calm_permille + 524288000) / 1048576000))
+    if [[ -d $shm ]]; then
+        used=$(df -Bk --output=used "$shm" | tail -1 | tr -dc '0-9')
+        [[ -n $used ]]
+        shm_gb=$((used / 1048576))
+        if ((shm_gb >= shm_high_gb)); then
+            file=$(largest_file "$shm")
+            [[ -z $file ]] || shm_more="; the largest file is $file"
+        fi
+    fi
     if ((available < memory_low_gb)); then
         largest=$(largest_process) || largest=''
         [[ -z $largest ]] || more="; the largest process is $largest"
     fi
     echo "machine: load $one $five $fifteen on $cores cores, CPU pressure $cpu10% now, $cpu300% over 5 min, I/O pressure $io10% now, $io300% over 5 min, $available GB memory available, $free GB disk free"
+    if [[ -n $shm_gb ]] && ((shm_gb >= shm_high_gb)); then
+        echo "  /dev/shm: $shm_gb GB used${file:+, the largest file $file}"
+    fi
     [[ -z $largest ]] || echo "  largest process: $largest"
     crossing load "${five%.*}" $((cores * 6)) $((cores * 4)) "load: $five over 5 min"
     crossing pressure "$cpu300" 80 60 "load: CPU pressure $cpu300% over 5 min"
     crossing io "$io300" 60 45 "load: I/O pressure $io300% over 5 min"
     crossing memory "$available" "$memory_low_gb" "$memory_calm_gb" "memory: $available GB available" "$more"
+    [[ -z $shm_gb ]] ||
+        crossing shm "$shm_gb" "$shm_high_gb" "$shm_calm_gb" "/dev/shm: $shm_gb GB used" "$shm_more"
     crossing disk-early "$free" "${disk_low_gb[0]}" "${disk_calm_gb[0]}" "disk: $free GB free"
     crossing disk "$free" "${disk_low_gb[1]}" "${disk_calm_gb[1]}" "disk: $free GB free"
     crossing disk-low "$free" "${disk_low_gb[2]}" "${disk_calm_gb[2]}" "disk: $free GB free"
