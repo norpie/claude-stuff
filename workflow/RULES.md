@@ -84,9 +84,7 @@ the user asks for planned work in it, `workflow-notes init` makes its notes fold
 - **Before a delete, kill or stop, know what it reaches**: delete literal paths or `"${DIR:?}"`, never a possibly
   empty variable or `"$(cmd)"`; a test copy of what the user runs gets its own socket and no live variables. Test
   tmux is `workflow-tmux -L <name>` (no `$TMUX` or user config), ended by `kill-server`. (nix, 12-12: `$TMUX` ended
-  the user's tmux; claude, 12-13: a plugin blocked landings; image-editor, 12-19: `rm "$(…)"` hung agents 40 min.)
-- **Matching processes**: `pkill -f` can match and kill the agent's own shell, and a `pgrep -f` wait loop finds itself
-  and never ends (tandem: one ran for hours). Stop a process by its PID, and your own waiting loop by its task or PID.
+  the user's tmux; claude, 12-13: a plugin blocked landings.)
 - **Leave nothing running**: before the final report, stop every background task you started (TaskStop) and
   every process you started with `&` (by its saved PID). Name in the report anything left running on purpose.
 - **No retry loops** around a command that fails: stop and read the failure, which would only repeat.
@@ -107,9 +105,8 @@ the user asks for planned work in it, `workflow-notes init` makes its notes fold
 
 `workflow-lock` makes sessions wait for each other, across repos:
 
-- **Builds and tests run through `workflow-lock --build`**, one-off ones too, so that a timing run can have the
-  machine to itself. Start a long-running program (an app, a server) outside it. (12-06: a build in one repo
-  spoiled another's timed benchmarks.)
+- **Builds and tests run through `workflow-lock --build`**, so that a timing run can have the machine to itself.
+  Start a long-running program (an app, a server) outside it.
 - **Timing runs** use `--quiet`. Every build waits meanwhile, so use it only when the result is a time. A repo merges
   its timing runs into one quiet hold, at most one an hour. (inference, 12-24: three separate ones held up 30 builds.)
 - **Deliberate load** (busy loops, disk writers, stress runs) goes through `--load`, which stops it after 3
