@@ -682,7 +682,7 @@ impl Pane {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::time::Duration;
 
     use claude_transcript::transcript::{Speaker, ToolState};
 
@@ -1201,6 +1201,12 @@ mod tests {
         assert_eq!(v.sel(), Some("z"));
     }
 
+    /// This thread's processor time, which other work on the machine doesn't add to.
+    fn thread_time() -> Duration {
+        let stat = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap();
+        Duration::from_nanos(stat.split(' ').next().unwrap().parse().unwrap())
+    }
+
     #[test]
     fn a_big_conversation_updates_quickly() {
         let items = notes(5000, 3);
@@ -1208,11 +1214,11 @@ mod tests {
         v.up();
         let mut more = items;
         more.push(note("new", 3));
-        let start = Instant::now();
+        let before = thread_time();
         v.set_items(more);
         let rows = v.pane.rows();
-        let took = start.elapsed();
-        println!("5,000 items: set_items and rows took {took:?}");
+        let took = thread_time() - before;
+        println!("5,000 items: set_items and rows took {took:?} of CPU time");
         assert_eq!(rows.len(), 5001);
         assert!(took.as_millis() < 100, "{took:?}");
     }
