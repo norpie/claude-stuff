@@ -14,7 +14,7 @@ export WORKFLOW_OVERVIEW_BIN=$tmp/bin WORKFLOW_OVERVIEW_PROC=$tmp/proc WORKFLOW_
 export WORKFLOW_OVERVIEW_PART_SECONDS=120
 export GIT_CONFIG_GLOBAL=$tmp/gitconfig GIT_CONFIG_NOSYSTEM=1
 export WORKFLOW_OVERVIEW_SYSTEM=$tmp/system
-unset WORKFLOW_OVERVIEW_INSTALLED
+unset WORKFLOW_OVERVIEW_INSTALLED XDG_CONFIG_HOME
 start=$(date -d '2026-03-04 12:00' +%s)
 clock() { export WORKFLOW_OVERVIEW_NOW=$((start + $1 * 60)); } # <minutes>
 
@@ -51,7 +51,10 @@ one_new() { # <what> <pattern>
 }
 
 mkdir -p "$HOME/.claude/sessions" "$tmp"/{run/workflow-locks,state/claude-usage,repos,data,bin,proc/pressure,panes,answers,shm}
-printf '[user]\nname=t\nemail=t@example.org\n[init]\ndefaultBranch=main\n' >"$GIT_CONFIG_GLOBAL"
+git_email() { # [<email>]
+    printf '[user]\nname=t\n%s\n[init]\ndefaultBranch=main\n' "${1:+email=$1}" >"$GIT_CONFIG_GLOBAL"
+}
+git_email t@example.org
 
 # Each stand-in prints its file in answers/, or fails when there is none.
 stand_in() { # <command> <answer file, a shell word>
@@ -603,6 +606,19 @@ git -C "$claude" update-ref -d refs/remotes/origin/main
 hasnt "nothing pushed to compare with" "$("$overview")" "installed:|can't be read"
 unset WORKFLOW_OVERVIEW_INSTALLED
 ok "the switch and the installed commit"
+
+# The global git identity.
+git_email t@example.invalid
+has "a test's git identity in the view" "$("$overview")" "^git: the global user.email is t@example.invalid, a test's\$"
+one_new "a test's git identity" "git: the global user.email is t@example.invalid, a test's\$"
+git_email T@EXAMPLE.INVALID
+one_new "another one, in capitals" "git: the global user.email is T@EXAMPLE.INVALID, a test's\$"
+git_email x@invalid.example.org
+hasnt "an address that only holds the word" "$("$overview")" '^git:'
+one_new "the git identity is back" "git: the global user.email is no longer a test's\$"
+git_email
+silent "no git identity"
+hasnt "no git identity, the view" "$("$overview")" "^git:|can't be read"
 
 for args in "--nope" "--since" "--since 25:00" "--new --seen" "--new --since 10:00"; do
     code=0

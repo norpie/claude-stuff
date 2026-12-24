@@ -31,6 +31,7 @@ With less than the limit available, the largest process is named, with its folde
 New too: /dev/shm holding 4 GB or more, until it is under 3 GB, with the largest file in it.
 New too: a system switch to another system, or to the same one while the installed claude tools differ from the claude
 repo's origin/main (as last fetched; nothing is fetched). A push that isn't switched to yet isn't news.
+New too: a global git user.email ending in .invalid, as a test that wrote the real setting leaves, and its end.
 
 It changes nothing it looks at. The record is in $XDG_RUNTIME_DIR/workflow-overview.
 EOF
@@ -484,9 +485,15 @@ installed_words() {
 }
 
 part_system() {
-    local link=${WORKFLOW_OVERVIEW_SYSTEM:-/run/current-system} words target mtime was_target was_mtime at
+    local link=${WORKFLOW_OVERVIEW_SYSTEM:-/run/current-system} words target mtime was_target was_mtime at email
     words=$(installed_words)
     [[ -z $words ]] || echo "$words"
+    email=$(git config --global --get user.email) || email=''
+    if [[ ${email,,} == *.invalid ]]; then
+        echo "git: the global user.email is $email, a test's"
+        fact state git-email "$email" "git: the global user.email is $email, a test's" \
+            "git: the global user.email is no longer a test's"
+    fi
     [[ -L $link ]] || return 0
     target=$(readlink "$link")
     # The link's own: a switch to the same system writes it again.
