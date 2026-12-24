@@ -647,7 +647,7 @@ impl Session {
             let now = (target.clone(), agent.clone());
             let fresh = fed.as_ref() != Some(&now);
             if fresh {
-                *pane = PaneModel::new((*self.tz).clone());
+                pane.restart();
                 pane.set_image_mode(untracked(|| self.mode.get()));
                 *fed = Some(now);
             }

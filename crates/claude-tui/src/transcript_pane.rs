@@ -204,6 +204,16 @@ impl Pane {
         }
     }
 
+    /// Empties the pane for another conversation. The versions go on, as two conversations can
+    /// share item ids and a row is redrawn only when its id or version differs.
+    pub fn restart(&mut self) {
+        let versions = self.versions;
+        *self = Pane {
+            versions,
+            ..Pane::new(self.tz.clone())
+        };
+    }
+
     /// The conversation's first item is the first loaded: there is nothing older to ask for.
     pub fn set_at_start(&mut self, at_start: bool) {
         self.at_start = at_start;
