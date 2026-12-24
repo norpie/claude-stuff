@@ -15,14 +15,11 @@ use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::spans::{Span, SpanStyle};
 use tuidom::style::{Length, Style};
 use tuidom_components::{CodeView, Column, Fact, FactLine, Label, LabelTone, Table, Tabs};
-use tuidom_ui::{
-    NodeRef, Signal, View, derived, dyn_spans, effect, node_ref, on_mount, state, untracked, view,
-};
+use tuidom_ui::{Signal, View, derived, dyn_spans, effect, state, untracked, view};
 use unicode_width::UnicodeWidthChar;
 
 use crate::hubs::{self, Links, SharedSessions};
 use crate::inbox_ui::age_text;
-use crate::nav;
 use crate::requests::Reply;
 use crate::style::{self, bold, full_footer, full_header, group, grow, main_column, wrapping};
 
@@ -447,7 +444,6 @@ pub struct GitScreen {
     log_sel: Signal<usize>,
     changes_sel: Signal<usize>,
     files_sel: Signal<usize>,
-    wrap: NodeRef,
     /// Diffs wrap their long lines (on by default); kept for the run.
     diff_wrap: Signal<bool>,
     diff_width: Signal<u16>,
@@ -470,7 +466,6 @@ impl GitScreen {
             log_sel: state(0),
             changes_sel: state(0),
             files_sel: state(0),
-            wrap: node_ref(),
             diff_wrap: state(true),
             diff_width: state(0),
             blocked: state(None),
@@ -932,13 +927,11 @@ impl GitScreen {
         };
         let handle = state(Some(this.clone()));
         let selected = self.log_sel;
-        let wrap = self.wrap;
-        on_mount(move || nav::focus_wrapped(wrap));
         view! {
             box {
-                ref: wrap,
                 style: grow(),
                 Table {
+                    autofocus: true,
                     columns: log_columns(),
                     count: count.get(),
                     cell: move |(row, column): (usize, usize)| {
@@ -999,8 +992,6 @@ impl GitScreen {
             state(Some(this.clone()))
         };
         let selected = self.changes_sel;
-        let wrap = self.wrap;
-        on_mount(move || nav::focus_wrapped(wrap));
         let empty = rows.is_empty();
         let shown = state(rows.clone());
         let activate = state(rows);
@@ -1015,9 +1006,9 @@ impl GitScreen {
                     }
                 } else {
                     box {
-                        ref: wrap,
                         style: grow(),
                         Table {
+                            autofocus: true,
                             columns: change_columns(),
                             count: shown.get().len(),
                             cell: move |(row, column): (usize, usize)| {
@@ -1078,8 +1069,6 @@ impl GitScreen {
             state(Some(this.clone()))
         };
         let selected = self.files_sel;
-        let wrap = self.wrap;
-        on_mount(move || nav::focus_wrapped(wrap));
         let subject = info
             .commit
             .as_ref()
@@ -1134,9 +1123,9 @@ impl GitScreen {
                     }
                 },
                 box {
-                    ref: wrap,
                     style: grow(),
                     Table {
+                        autofocus: true,
                         columns: file_columns(),
                         count: files.get().len(),
                         cell: move |(row, column): (usize, usize)| {

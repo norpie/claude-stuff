@@ -548,17 +548,11 @@ fn card_body(
 
 #[component]
 fn OtherField(value: Signal<String>, on_submit: Callback<()>) -> View {
-    let wrap = node_ref();
-    on_mount(move || {
-        if let (Some(doc), Some(node)) = (wrap.document(), wrap.node()) {
-            nav::focus_in(&doc, node);
-        }
-    });
     view! {
         box {
-            ref: wrap,
             style: group(),
             TextInput {
+                autofocus: true,
                 value: value,
                 placeholder: "type the answer".to_string(),
                 mask: None,

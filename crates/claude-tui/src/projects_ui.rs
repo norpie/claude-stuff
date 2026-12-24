@@ -7,12 +7,11 @@ use claude_transcript::starts::Want;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use tuidom_components::{Column, Fact, LabelTone, Table};
-use tuidom_ui::{NodeRef, Signal, View, derived, effect, node_ref, on_mount, state, view};
+use tuidom_ui::{Signal, View, derived, effect, state, view};
 
 use crate::board::HubStatus;
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
 use crate::inbox_ui::age_text;
-use crate::nav;
 use crate::requests::Reply;
 use crate::session_ui::Session;
 use crate::start_ui::{Stage, Starter};
@@ -108,8 +107,6 @@ pub struct Projects {
     /// The model chosen for resumes (None: not chosen, so the hub's default applies).
     model: Signal<Option<String>>,
     sel: Signal<usize>,
-    wrap: NodeRef,
-    wrap_past: NodeRef,
 }
 
 impl Projects {
@@ -130,8 +127,6 @@ impl Projects {
             past: state(None),
             model: state(None),
             sel: state(0),
-            wrap: node_ref(),
-            wrap_past: node_ref(),
         };
         let driven = projects.clone();
         effect(move || driven.drive());
@@ -532,8 +527,6 @@ impl Projects {
     }
 
     fn projects_table(&self) -> View {
-        let wrap = self.wrap;
-        on_mount(move || nav::focus_wrapped(wrap));
         let handle = {
             let this = self.clone();
             state(Some(this.clone()))
@@ -549,9 +542,9 @@ impl Projects {
         let selected = self.sel;
         view! {
             box {
-                ref: wrap,
                 style: grow(),
             Table {
+                autofocus: true,
                 columns: project_columns(multi.get()),
                 count: count.get(),
                 cell: move |(row, column): (usize, usize)| {
@@ -568,8 +561,6 @@ impl Projects {
     }
 
     fn pasts_table(&self) -> View {
-        let wrap = self.wrap_past;
-        on_mount(move || nav::focus_wrapped(wrap));
         let handle = {
             let this = self.clone();
             state(Some(this.clone()))
@@ -581,9 +572,9 @@ impl Projects {
         let selected = self.sel;
         view! {
             box {
-                ref: wrap,
                 style: grow(),
             Table {
+                autofocus: true,
                 columns: past_columns(),
                 count: count.get(),
                 cell: move |(row, column): (usize, usize)| {

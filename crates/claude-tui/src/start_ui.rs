@@ -443,11 +443,8 @@ pub struct Starter {
     creating: Arc<Mutex<Option<Want>>>,
     counter: Arc<AtomicU64>,
     /// One per stage: the arms of the screen are rebuilt as the stage changes.
-    wrap_hub: NodeRef,
-    wrap_root: NodeRef,
     wrap_browse: NodeRef,
     wrap_form: NodeRef,
-    wrap_name: NodeRef,
     /// A folder (absolute, on the hub's machine) waiting for the hub's roots to place it.
     pending_at: Signal<Option<String>>,
     /// Why a folder given to `begin_in` couldn't be placed.
@@ -491,11 +488,8 @@ impl Starter {
             toasted: Arc::new(Mutex::new(Vec::new())),
             creating: Arc::new(Mutex::new(None)),
             counter: Arc::new(AtomicU64::new(0)),
-            wrap_hub: node_ref(),
-            wrap_root: node_ref(),
             wrap_browse: node_ref(),
             wrap_form: node_ref(),
-            wrap_name: node_ref(),
             pending_at: state(None),
             at_error: state(String::new()),
         };
@@ -1451,8 +1445,7 @@ impl Starter {
     }
 
     /// The hub or root list of a stage, in its own wrapper.
-    fn list_view(&self, wrap: NodeRef) -> View {
-        on_mount(move || nav::focus_wrapped(wrap));
+    fn list_view(&self) -> View {
         let handle = {
             let this = self.clone();
             state(Some(this.clone()))
@@ -1464,9 +1457,9 @@ impl Starter {
         let selected = self.sel;
         view! {
             box {
-                ref: wrap,
                 style: grow(),
                 List {
+                    autofocus: true,
                     count: count.get(),
                     render: move |i: usize| {
                         let label = handle.get().expect("the start handle is set").row_label(i);
@@ -1616,14 +1609,6 @@ impl Starter {
 
     /// The new-folder step: a name field over the folders, which stay mounted (and open) beneath.
     fn name_view(&self) -> View {
-        let wrap = self.wrap_name;
-        on_mount(move || {
-            if let Some(doc) = wrap.document()
-                && let Some(node) = wrap.node()
-            {
-                nav::focus_in(&doc, node);
-            }
-        });
         let back_to = self.wrap_browse;
         on_cleanup(move || {
             if let Some(doc) = back_to.document()
@@ -1641,9 +1626,9 @@ impl Starter {
         });
         view! {
             box {
-                ref: wrap,
                 style: group(),
                 TextInput {
+                    autofocus: true,
                     value: name,
                     placeholder: "Folder name".to_string(),
                     error: if name_error.get().is_empty() { String::new() } else { " ".to_string() },
@@ -1759,13 +1744,13 @@ fn starter() -> Starter {
 #[component]
 fn HubStep() -> View {
     let starter = starter();
-    starter.list_view(starter.wrap_hub)
+    starter.list_view()
 }
 
 #[component]
 fn RootStep() -> View {
     let starter = starter();
-    starter.list_view(starter.wrap_root)
+    starter.list_view()
 }
 
 #[component]

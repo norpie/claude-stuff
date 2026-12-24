@@ -8,11 +8,10 @@ use jiff::tz::TimeZone;
 use tuidom::event::{KeyCode, KeyEvent, KeyModifiers};
 use tuidom::style::{Length, Style};
 use tuidom_components::{Column, ConfirmDialog, LabelTone, Modal, Table, TextInput};
-use tuidom_ui::{NodeRef, Signal, View, derived, node_ref, on_mount, state, untracked, view};
+use tuidom_ui::{Signal, View, derived, state, untracked, view};
 
 use crate::board::HubStatus;
 use crate::hubs::{self, Links, SharedBoard, SharedSessions};
-use crate::nav;
 use crate::style::{empty, full_footer, full_header, grow, main_column, modal, modal_width};
 use crate::toasts::Toasts;
 use crate::ui::{hub_text, hub_tone};
@@ -96,7 +95,6 @@ pub struct HubsScreen {
     pub width: Signal<u16>,
     /// Why the last removal failed, in the header until the next one.
     failed: Signal<String>,
-    wrap: NodeRef,
 }
 
 impl HubsScreen {
@@ -126,7 +124,6 @@ impl HubsScreen {
             removing: state(None),
             width: state(80),
             failed: state(String::new()),
-            wrap: node_ref(),
         }
     }
 
@@ -332,16 +329,14 @@ impl HubsScreen {
         });
         let handle = state(Some(this.clone()));
         let selected = self.selected;
-        let wrap = self.wrap;
         let table_width = state(0u16);
         let table = move || {
-            on_mount(move || nav::focus_wrapped(wrap));
             view! {
                 box {
-                    ref: wrap,
                     style: grow(),
                     on_size_change: move |ev| table_width.set(ev.width),
                     Table {
+                        autofocus: true,
                         columns: columns(table_width.get()),
                         count: count.get(),
                         cell: move |(row, column): (usize, usize)| {

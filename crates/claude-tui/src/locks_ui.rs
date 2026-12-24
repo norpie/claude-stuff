@@ -4,13 +4,10 @@
 use claude_hub::protocol::{LockRun, ordinal};
 use tuidom::style::Style;
 use tuidom_components::{Fact, LabelTone, List};
-use tuidom_ui::{
-    Callback, NodeRef, Signal, View, derived, node_ref, on_mount, state, untracked, view,
-};
+use tuidom_ui::{Callback, Signal, View, derived, state, untracked, view};
 use unicode_width::UnicodeWidthStr;
 
 use crate::hubs::SharedSessions;
-use crate::nav;
 use crate::session_ui::Session;
 use crate::sessions::MachineLocks;
 use crate::style::{
@@ -418,7 +415,6 @@ pub struct LocksScreen {
     clock: Signal<u64>,
     selected: Signal<usize>,
     width: Signal<u16>,
-    wrap: NodeRef,
 }
 
 impl LocksScreen {
@@ -430,7 +426,6 @@ impl LocksScreen {
             clock,
             selected: state(0),
             width: state(80),
-            wrap: node_ref(),
         }
     }
 
@@ -486,11 +481,9 @@ impl LocksScreen {
         });
         let count = derived(move || lines.with(|l| l.len()));
         let selected = self.selected;
-        let wrap = self.wrap;
         let width = self.width;
         let handle = state(Some(self.clone()));
         let list = move || {
-            on_mount(move || nav::focus_wrapped(wrap));
             let render = Callback::new(move |at: usize| -> View {
                 let line = lines.with(|l| l.get(at).cloned());
                 let room = usize::from(width.get()).saturating_sub(2);
@@ -508,10 +501,10 @@ impl LocksScreen {
             });
             view! {
                 box {
-                    ref: wrap,
                     style: grow(),
                     on_size_change: move |ev| width.set(ev.width),
                     List {
+                        autofocus: true,
                         count: count.get(),
                         selected: selected,
                         render: render,
