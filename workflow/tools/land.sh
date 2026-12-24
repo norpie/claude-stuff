@@ -20,7 +20,7 @@ Neither runs the check when a commit not yet in main has an author or committer 
 test's does. A landing looks after its rebase, which writes the committer anew on the commits it rewrites.
 
 A landing keeps its place in workflow-lock's queue: the builds of its check go before builds that queued after
-it started.
+it started. The --build runs of a check, a landing's or --check's, may hold the lock for 45 minutes instead of 20.
 
 An agent that sent its report is often still ending its turn. When the agent of the worktree is still working,
 the landing waits for it to end, polling every WORKFLOW_LAND_POLL_SECONDS (default 5) for up to
@@ -58,8 +58,8 @@ EOF
 
 say() { echo "workflow-land: $*" >&2; }
 
-# Only the landing that drew a place may use it.
-unset WORKFLOW_LAND_PLACE
+# Only the landing that drew a place may use it, and only this run's check counts as part of it.
+unset WORKFLOW_LAND_PLACE WORKFLOW_LAND_RUN
 
 command_line=$(printf '%q ' workflow-land "$@")
 log='' finished='' record='' record_head='' running='' mode='' branch='' nowait=''
@@ -269,6 +269,8 @@ run_check() { # <worktree> <commit> <known good commit> <name for the log>
     (
         cd "$1"
         export PATH=${PATH#"${tools-}:"}
+        # workflow-lock gives the builds of a live run more time by it.
+        WORKFLOW_LAND_RUN=$$:$(start_ticks $$) && export WORKFLOW_LAND_RUN
         exec "$env_bin" --default-signal=INT,QUIT "$setsid_bin" scripts/check "$3"
     ) </dev/null >"$log" 2>&1 9>&- &
     check=$!

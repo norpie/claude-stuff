@@ -24,8 +24,8 @@ later, at most 3 times.
 While $free_builds or more builds run, further ones start one at a time, and only while CPU and I/O pressure are low; while
 both are very low and fewer than $burst_builds builds run, up to 3 may start within 10 s.
 A build of a workflow-land landing's check queues where the landing started, before builds that came later.
-A run is stopped at its limit, 20 minutes for --build and 60 otherwise; one with --first and --need has none unless
-given one.
+A run is stopped at its limit, 20 minutes for --build, 45 for a --build run of a workflow-land check, and 60 otherwise;
+one with --first and --need has none unless given one.
 A run and all its processes get $memory_gb GB of memory, without swap, and one that passes it is killed.
 A --build run's NIX_CONFIG starts with cores = $nix_cores and max-jobs = $nix_jobs; the caller's own settings follow and win.
 The lock ends with the command, and background processes the command leaves don't keep it.
@@ -228,14 +228,26 @@ if [[ $mode == load ]]; then
 fi
 # A hung build or test holds every repo's builds behind it, and a check-in sees it only after a quarter of an hour.
 # (constellation, 12-16: a deadlocked test held the machine 31 minutes while inference and hearth waited.)
+# The steps of a landing's check, or of --check, get longer: under load they pass 20 minutes without hanging. (claude and
+# media, 12-24: two checks were stopped at 20 minutes and rerun.) WORKFLOW_LAND_RUN is the pid and start ticks of the
+# workflow-land that runs the check, which a process left behind by the check keeps after the run has ended.
 # WORKFLOW_LOCK_LIMIT_SECONDS is for the tests.
+in_land_run() {
+    local pid started
+    [[ ${WORKFLOW_LAND_RUN-} =~ ^([1-9][0-9]*):([0-9]+)$ ]] || return 1
+    pid=${BASH_REMATCH[1]} started=${BASH_REMATCH[2]}
+    [[ $(start_ticks "$pid") == "$started" ]]
+}
 limit_seconds=0
 if [[ $mode != load ]]; then
     if [[ -n $limit ]]; then
         limit_seconds=$((limit * 60))
     elif [[ -z $first || ${#names[@]} -eq 0 ]]; then
         limit_seconds=3600
-        [[ $mode != build ]] || limit_seconds=1200
+        if [[ $mode == build ]]; then
+            limit_seconds=1200
+            ! in_land_run || limit_seconds=2700
+        fi
     fi
     ((limit_seconds == 0)) || limit_seconds=${WORKFLOW_LOCK_LIMIT_SECONDS:-$limit_seconds}
 fi
@@ -992,6 +1004,8 @@ fds+=("$idle_fd")
 started=$SECONDS
 # This clock leaves out the time that the machine is suspended, unlike /proc/uptime: a laptop's build goes on at wake-up.
 limit_from=$BASH_MONOSECONDS limit_left=$limit_seconds
+# For the tests: it stops a run early, and the message keeps the limit the run has.
+((limit_left == 0)) || limit_left=${WORKFLOW_LOCK_LIMIT_AFTER:-$limit_left}
 # Bash starts background jobs with SIGINT and SIGQUIT ignored and stdin on /dev/null, hence env and <&0.
 launch() {
     (

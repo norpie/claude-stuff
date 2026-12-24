@@ -46,6 +46,7 @@ cat >"$tmp/check" <<'EOF'
 #!/bin/sh
 echo "$1 $(git rev-parse HEAD)" >>"$T/checks"
 echo "${WORKFLOW_LAND_PLACE-}" >>"$T/places"
+echo "${WORKFLOW_LAND_RUN-}" >"$T/run_seen"
 echo "== first"
 echo "fine"
 echo "== second"
@@ -471,6 +472,26 @@ XDG_RUNTIME_DIR=$tmp/none WORKFLOW_LAND_PLACE=1:2:3:x exits 0 one
     fail "without a runtime directory the check sees the place '$(<"$tmp/places")'"
 [[ $(counter) == "$number" ]] || fail "a landing without a runtime directory drew a number"
 ok "--check and a landing without a runtime directory have no place, and don't pass on an inherited one"
+
+new_repo
+touch "$tmp/hold"
+WORKFLOW_LAND_RUN=1:2 start land one
+eventually "the check runs" nth_check 1
+run_ticks=$(awk '{ sub(/.*\) /, ""); print $20 }' "/proc/${pid[land]}/stat")
+[[ $(<"$tmp/run_seen") == "${pid[land]}:$run_ticks" ]] || fail "a landing's check sees the run '$(<"$tmp/run_seen")'"
+rm "$tmp/hold"
+ends land 0
+new_repo
+touch "$tmp/hold"
+cd "$wt"
+WORKFLOW_LAND_RUN=1:2 start check --check
+cd "$repo"
+eventually "the check runs" nth_check 1
+run_ticks=$(awk '{ sub(/.*\) /, ""); print $20 }' "/proc/${pid[check]}/stat")
+[[ $(<"$tmp/run_seen") == "${pid[check]}:$run_ticks" ]] || fail "--check's check sees the run '$(<"$tmp/run_seen")'"
+rm "$tmp/hold"
+ends check 0
+ok "the check of a landing and of --check knows its run, and not an inherited one"
 
 # Moves main during every check.
 moving='main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")

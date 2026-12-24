@@ -16,7 +16,8 @@ unset WORKFLOW_LOCKS RESOURCE_LOCKED CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_
     WORKFLOW_LOCK_LIMIT_SECONDS WORKFLOW_LOCK_BATCH_EVERY WORKFLOW_LOCK_BATCH_SECONDS WORKFLOW_LOCK_PACE_FREE \
     WORKFLOW_LOCK_PACE_SECONDS WORKFLOW_LOCK_PACE_PRESSURE WORKFLOW_LOCK_PACE_LONGEST WORKFLOW_LOCK_PACE_LATE_SECONDS \
     WORKFLOW_LOCK_MEMORY_MB WORKFLOW_LAND_PLACE WORKFLOW_LOCK_PACE_CALM WORKFLOW_LOCK_PACE_BURST_BUILDS NIX_CONFIG \
-    WORKFLOW_LOCK_DRAIN_SECONDS WORKFLOW_LOCK_DRAIN_AGAIN_SECONDS WORKFLOW_LOCK_MACHINE_FILE
+    WORKFLOW_LOCK_DRAIN_SECONDS WORKFLOW_LOCK_DRAIN_AGAIN_SECONDS WORKFLOW_LOCK_MACHINE_FILE WORKFLOW_LAND_RUN \
+    WORKFLOW_LOCK_LIMIT_AFTER
 # A machine of 62 GB and 24 threads, so that no case's figures depend on the one that runs them.
 export WORKFLOW_LOCK_MEMINFO=$tmp/meminfo WORKFLOW_LOCK_THREADS=24
 # Only the cases of bursts have them; the others count on the usual spacing.
@@ -657,6 +658,25 @@ for bad in 0 241 x; do exits 2 "$lock" --build --limit "$bad" true; done
 exits 0 "$lock" --build --limit 1 true
 WORKFLOW_LOCK_LIMIT_SECONDS=1 exits 124 "$lock" --build --first sleep 20
 ok "--first has no limit by default with --need, and --limit takes 1 to 240"
+
+has_limit() { # <minutes> <WORKFLOW_LAND_RUN> <options...>
+    local minutes=$1 run=$2
+    shift 2
+    WORKFLOW_LOCK_LIMIT_AFTER=1 WORKFLOW_LAND_RUN=$run exits 124 "$lock" "$@" sleep 30
+    grep -q "stopped at its limit of $minutes min," "$tmp/exits.err" ||
+        fail "with WORKFLOW_LAND_RUN='$run', $* says $(<"$tmp/exits.err"), not $minutes min"
+}
+land_run=$$:$(awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$$/stat")
+sleep 0 &
+dead=$!
+wait "$dead"
+has_limit 45 "$land_run" --build
+has_limit 45 "$land_run" --build --need alpha
+has_limit 7 "$land_run" --build --limit 7
+has_limit 60 "$land_run" --quiet
+has_limit 60 "$land_run" --need alpha
+for run in '' "$dead:${land_run#*:}" "$$:1" "$$" "$$:" "$land_run:x" garbage; do has_limit 20 "$run" --build; done
+ok "a build of a live workflow-land run has 45 min, and any other 20"
 
 # Stopping a task kills whatever a lock runs beside its command, such as a timer for the limit.
 beside() { # <lock pid> <command pid>

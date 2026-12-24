@@ -795,7 +795,8 @@
   `lead-test.sh <workflow-lead> oom` checks by hand, with 64 MB scopes, that the lead outlives a child killed for memory; the
   nix build has no systemd to run it.
   `workflow-lock` (`lock.sh`) keeps its locks and holder files in `$XDG_RUNTIME_DIR/workflow-locks/` and takes resource names from `workflow/resources.toml`;
-  it stops a run and its child processes at a time limit (20 min for `--build`, 60 otherwise, `--limit` to change),
+  it stops a run and its child processes at a time limit (20 min for `--build`, 45 for one of a live `workflow-land` run's check, 60 otherwise,
+  `--limit` to change),
   counted by the loop that waits for the command, without the time the machine is suspended. That loop sleeps in `read -t`
   and calls `wait` only once the command's process is gone, because bash forgets a child whose end it collects in the
   moment that a trapped signal interrupts `wait`;
@@ -817,7 +818,8 @@
   starts go to (12 on jupiter), that spacing is dropped for up to 3 builds started within 10 s (`pressure_calm`). A run that queues
   for the machine leaves its free builds in `machine.free`, which the hub orders the waiting builds by (`free_builds` in `locks.rs`).
   A landing's builds queue under the number `land.sh` drew when the landing began (`WORKFLOW_LAND_PLACE`, `landing_number`), so each
-  step goes before builds that queued after that; `--check` draws none. `launch` puts the nix cores and jobs (`cores = 6` and
+  step goes before builds that queued after that; `--check` draws none. `run_check` exports `WORKFLOW_LAND_RUN` (pid and start ticks) for both, by which `lock.sh`
+  (`in_land_run`) gives their builds the 45 min; the queue doesn't read it. `launch` puts the nix cores and jobs (`cores = 6` and
   `max-jobs = 2` on jupiter) at the start of a `--build` run's `NIX_CONFIG`; the caller's own settings come after and win.
   A `--build --first` run goes before all of these, whatever the pressure, and waits only for
   a run that has the machine alone. The times are in `machine.state`; the `WORKFLOW_LOCK_*` variables change the figures for tests
