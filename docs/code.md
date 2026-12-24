@@ -801,9 +801,16 @@
   outer scope, and without a user systemd there is no limit; `nix build` compiles in the nix daemon, outside it;
   `take_machine` and `machine_state` decide the turns for the machine. While builds run or wait, `--quiet` and `--load` runs
   let them go first until 20 min after the last such run ended, then run back to back for up to 10 min of starts
-  (`find_joining`: also those about to come from a resource's queue); beyond 6 running builds, the next in line starts 10 s
+  (`find_joining`: also those about to come from a resource's queue). One that has waited 3 min for the running builds (`drain`)
+  while a build waits lets the builds start and is due again 10 min later, at most 3 times; after that it waits until it has
+  the machine. Beyond 6 running builds, the next in line starts 10 s
   or more after the last and while `some avg10` and `avg60` in `/proc/pressure/cpu` and `/proc/pressure/io` are under 60 (`pace_allows`), or, after
-  10 min of waiting on that, 1 min after the last. A `--build --first` run goes before all of these, whatever the pressure, and waits only for
+  10 min of waiting on that, 1 min after the last. While all four pressure figures are under 30 and fewer than 12 builds run, that
+  spacing is dropped for up to 3 builds started within 10 s (`pressure_calm`).
+  A landing's builds queue under the number `land.sh` drew when the landing began (`WORKFLOW_LAND_PLACE`, `landing_number`), so each
+  step goes before builds that queued after that; `--check` draws none. `launch` puts `cores = 6` and `max-jobs = 2` at the start of
+  a `--build` run's `NIX_CONFIG`; the caller's own settings come after and win.
+  A `--build --first` run goes before all of these, whatever the pressure, and waits only for
   a run that has the machine alone. The times are in `machine.state`; the `WORKFLOW_LOCK_*` variables change the figures for tests;
   `lock-test.sh` checks it and runs in the nix build, except for its `load` and `memory` parts, which need systemd and are run by hand. A change to the turns or
   their figures also needs `machine_order` in the hub's `locks.rs`. `workflow-checkin` reports a wait for a lock from 10 min,
