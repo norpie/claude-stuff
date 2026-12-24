@@ -597,7 +597,8 @@ async fn a_session_with_only_agents_busy_has_a_grey_spinner_and_its_own_turn_a_p
     .await;
     let mark = |h: &mut Harness, name: &str| {
         let (x, y) = h.find_text(name).expect("the row is on screen");
-        let c = h.cell(x - 2, y).expect("the mark's cell");
+        // Not `h.cell`: it draws a new frame first, in which the rows may have moved.
+        let c = h.runtime().cell(x - 2, y).expect("the mark's cell");
         (c.text.clone(), format!("{:?}", c.fg))
     };
     let braille =
