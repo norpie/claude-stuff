@@ -690,6 +690,24 @@ grep -q 'stopped at its limit of 3 s' "$tmp/killed.err" || fail "the limit isn't
 ((took >= 300 && took < 2500)) || fail "a limit of 3 s stopped the run after $took cs"
 ok "a run is still stopped at its limit when the processes beside its command were killed"
 
+new_case
+# At wake-up /proc/uptime has moved on by the time that the machine was suspended. A file mounted over it does the same.
+cat /proc/uptime >"$tmp/uptime"
+WORKFLOW_LOCK_LIMIT_SECONDS=30 unshare -rm sh -c 'mount --bind "$T/uptime" /proc/uptime && exec "$@"' sh \
+    "$lock" --build sh -c \
+    'cat /proc/uptime >"$T/slept.pid"; until [ -e "$T/go.slept" ] || [ -e "$T/stop" ]; do sleep 0.05; done; exit 7' \
+    2>"$tmp/slept.err" &
+holder=$!
+eventually "the command runs" test -s "$tmp/slept.pid"
+cmp -s "$tmp/uptime" "$tmp/slept.pid" || fail "the file isn't mounted over /proc/uptime"
+echo "9999999.00 0.00" >"$tmp/uptime"
+sleep 1
+go slept
+got=0
+wait "$holder" || got=$?
+[[ $got == 7 ]] || fail "a run exits $got, not 7, after the machine was suspended for longer than its limit"
+ok "the time that the machine is suspended doesn't count for the limit"
+
 # Bash loses the status of a child that ends just before a signal interrupts its `wait`. For that the lock may get no
 # CPU time between the two: until its command has ended it has idle priority and shares a CPU with busy loops.
 cpu=$(taskset -cp $$ | sed 's/.*: //; s/[-,].*//')

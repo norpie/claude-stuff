@@ -916,8 +916,8 @@ exec {idle_fd}<> <(:)
 fds+=("$idle_fd")
 
 started=$SECONDS
-uptime_now
-limit_from=$now limit_left=$((limit_seconds * 100))
+# This clock leaves out the time that the machine is suspended, unlike /proc/uptime: a laptop's build goes on at wake-up.
+limit_from=$BASH_MONOSECONDS limit_left=$limit_seconds
 # Bash starts background jobs with SIGINT and SIGQUIT ignored and stdin on /dev/null, hence env and <&0.
 launch() {
     (
@@ -938,8 +938,7 @@ while :; do
     while { read -r stat <"/proc/$child/stat"; } 2>/dev/null; do
         # An ended child that bash didn't collect on its SIGCHLD is collected when bash waits for another.
         [[ ${stat##*) } != Z* ]] || (:)
-        uptime_now
-        if ((limit_left > 0 && now - limit_from >= limit_left)); then
+        if ((limit_left > 0 && BASH_MONOSECONDS - limit_from > limit_left)); then
             if [[ -z $timed_out ]]; then
                 timed_out=1
                 stop_pids=$(tree_of "$child")
@@ -949,8 +948,7 @@ while :; do
                     "one that needs longer takes --limit <minutes>" >&2
                 # shellcheck disable=SC2086
                 kill -TERM $stop_pids 2>/dev/null || true
-                uptime_now
-                limit_from=$now limit_left=500 pause=20
+                limit_from=$BASH_MONOSECONDS limit_left=5 pause=20
             else
                 # shellcheck disable=SC2086
                 kill -KILL $stop_pids 2>/dev/null || true
