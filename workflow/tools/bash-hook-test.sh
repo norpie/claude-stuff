@@ -104,23 +104,24 @@ none 'ls -la' 'echo hello' 'git status'
 # lead-worktree-cd. The folders needn't exist.
 R=$tmp/repo
 W=.claude/worktrees/a
+CD_RULE=lead-worktree-cd
 lasting() { # <cwd> <command...>
     local d=$1 c
     shift
     for c in "$@"; do
         run "$c" "$d"
-        [[ " $rules " == *" lead-worktree-cd "* ]] || fail "lead-worktree-cd should match in $d: $c (rules: ${rules:-none})"
+        [[ " $rules " == *" $CD_RULE "* ]] || fail "$CD_RULE should match in $d: $c (rules: ${rules:-none})"
     done
-    ok "lead-worktree-cd matches ${#} commands"
+    ok "$CD_RULE matches ${#} commands"
 }
 passing() { # <cwd> <command...>
     local d=$1 c
     shift
     for c in "$@"; do
         run "$c" "$d"
-        [[ " $rules " != *" lead-worktree-cd "* ]] || fail "lead-worktree-cd should not match in $d: $c"
+        [[ " $rules " != *" $CD_RULE "* ]] || fail "$CD_RULE should not match in $d: $c"
     done
-    ok "lead-worktree-cd is silent on ${#} commands"
+    ok "$CD_RULE is silent on ${#} commands"
 }
 msg_cd=$'git commit -m "$(cat <<\'EOF\'\nfix: a ) and a \' here\nEOF\n)" -- a && cd '"$W"
 body_cd="cd $W && cat <<'EOF' > f"$'\ncd /tmp\nEOF'
@@ -164,6 +165,44 @@ WORKFLOW_HOOK_MODES=$tmp/cd.toml run "cd $W" "$R"
 jq -e '.hookSpecificOutput | (has("permissionDecision") | not) and (.additionalContext | test("warning only"))' "$tmp/out" >/dev/null ||
     fail "lead-worktree-cd warn mode: $(cat "$tmp/out")"
 ok "lead-worktree-cd denies by default and can warn"
+
+# lead-notes-cd. The notes repo is ~/repos/notes, and the folders needn't exist.
+CD_RULE=lead-notes-cd
+N=$HOME/repos/notes
+C=$HOME/repos/app
+lasting "$C" "cd $N/app" "cd $N" "cd ~/repos/notes/app && git add STATUS.md" "cd \"\$HOME/repos/notes/app\"; ls" \
+    'cd ../notes/app' "pushd $N/app" "N=$N; cd \$N/app && ls | tail -3" "cd $N/app && workflow-notes commit -m x a" \
+    "(ls); cd $N" "{ cd $N; ls; }" "cd $N || exit 1" "cd /tmp && ls; cd $N/app" "cd $N/app && cat <<'EOF' > f"$'\ncd /tmp\nEOF'
+lasting "$HOME/repos" 'cd notes' 'cd ./notes/app'
+lasting "$HOME/.claude/orchestrator" "cd $N/app && git log -1"
+lasting "$C/.claude/worktrees/a" "cd $N/app"
+CLAUDE_PROJECT_DIR=$C lasting "$tmp/elsewhere" "cd $N/app"
+RUN_AGENT=A passing "$C" "cd $N/app"
+RUN_BG=true passing "$C" "cd $N/app"
+passing "$N/app" "cd $N/other" 'cd ..' "cd $N" "cd $C"
+CLAUDE_PROJECT_DIR=$N/app passing "$C" "cd $N/app"
+CLAUDE_PROJECT_DIR=$N passing /tmp "cd $N"
+passing "$C" "(cd $N/app && workflow-notes commit -m x a)" "( cd $N; ls ) | tail" "sh -c 'cd $N && ls'" "x=\$(cd $N && pwd)" \
+    "cd $N | cat" "cd $N && ls &" "cd $N/app && ls && cd $C" "cd $N && ls; cd -" "pushd $N; ls; popd" "echo \"cd $N\"" \
+    "git commit -m 'cd $N' -- a" $'cat <<EOF > f\ncd '"$N"$'\nEOF' "# cd $N" "cd \"\$X\"/notes" 'cd "$(workflow-notes dir)"' \
+    "git -C $N status" "ls $N; cd src" "cd $N-old" 'cd notes' "cd $tmp/repos/notes" "cd $N/app && echo \"x" \
+    "workflow-notes commit -m 'cd notes' a"
+mkdir -p "$tmp/real" "$HOME/repos"
+ln -s "$tmp/real" "$HOME/link"
+WORKFLOW_NOTES_DIR=$tmp/real/ lasting "$C" "cd $tmp/real/app"
+WORKFLOW_NOTES_DIR=$HOME/link lasting "$C" "cd $tmp/real/app" 'cd ~/link'
+WORKFLOW_NOTES_DIR=$HOME/link passing "$tmp/real/app" 'cd ~/link'
+WORKFLOW_NOTES_DIR=$HOME/link passing "$C" "cd $N/app"
+
+run "cd $N/app" "$C"
+[[ $(jq -r '.hookSpecificOutput | [.permissionDecision, .permissionDecisionReason] | join("|")' "$tmp/out") == deny\|'workflow-bash-hook [lead-notes-cd]: a cd that lasts'*'in parentheses.' ]] ||
+    fail "lead-notes-cd deny output: $(cat "$tmp/out")"
+[[ $(jq -r '[.rule, .mode, .repo] | join(":")' "$log") == lead-notes-cd:deny:app ]] || fail "lead-notes-cd log: $(cat "$log")"
+printf 'lead-notes-cd = "warn"\n' >"$tmp/notes.toml"
+WORKFLOW_HOOK_MODES=$tmp/notes.toml run "cd $N/app" "$C"
+jq -e '.hookSpecificOutput | (has("permissionDecision") | not) and (.additionalContext | test("warning only"))' "$tmp/out" >/dev/null ||
+    fail "lead-notes-cd warn mode: $(cat "$tmp/out")"
+ok "lead-notes-cd denies by default and can warn"
 
 # bare-cat.
 body=$'python3 - <<\'E\'\nprint(1)\nE'

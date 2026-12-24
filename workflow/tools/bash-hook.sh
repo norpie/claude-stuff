@@ -2,8 +2,8 @@
 # PreToolUse hook on Bash (workflow-bash-hook): warns, or denies, when a command matches a pattern that breaks a
 # workflow rule, and logs each match to $XDG_STATE_HOME/workflow-hooks/warnings.jsonl. Reads the hook's JSON on
 # stdin. A rule's mode (warn or deny) comes from $WORKFLOW_HOOK_MODES, default ~/.claude/workflow/hook-modes.toml,
-# lines of the form `<id> = "deny"`. Rules warn by default, except bare-cat and lead-worktree-cd, which deny
-# unless that file says warn. Every failure path allows the command.
+# lines of the form `<id> = "deny"`. Rules warn by default, except bare-cat, lead-worktree-cd and lead-notes-cd,
+# which deny unless that file says warn. Every failure path allows the command.
 # shellcheck disable=SC2016
 set -eEuo pipefail
 trap 'exit 0' ERR
@@ -622,11 +622,29 @@ AWK
 project=${CLAUDE_PROJECT_DIR:-$cwd}
 inside='/.claude/worktrees/?*'
 lead_cd_wanted() {
-    [[ -z $agent_id && $background != true && $cwd == /* && $cwd != *$inside ]] || return 1
-    [[ ${CLAUDE_PROJECT_DIR:-} != *$inside ]] || return 1
-    ((${#fields[0]} <= 65536)) || return 1
-    [[ $cmd =~ (^|[^A-Za-z0-9_-])(cd|pushd)($|[^A-Za-z0-9_-]) ]] || return 1
+    [[ $cwd != *$inside && ${CLAUDE_PROJECT_DIR:-} != *$inside ]] || return 1
     [[ $cmd == *worktrees* || $cwd == *worktrees* ]]
+}
+
+# The notes repo is a working directory of every session, so a `cd` there lasts too.
+notes=$(realpath -m -- "${WORKFLOW_NOTES_DIR:-${HOME:-}/repos/notes}" 2>/dev/null) || notes=
+in_notes() {
+    local at
+    [[ -n $notes ]] || return 1
+    at=$(realpath -m -- "$1") || return 1
+    [[ $at == "$notes" || $at == "$notes"/* ]]
+}
+notes_cd_wanted() {
+    local name=${WORKFLOW_NOTES_DIR:-notes}
+    while [[ $name == */ ]]; do name=${name%/}; done
+    [[ $cmd == *"${name##*/}"* || $cmd == *"${notes##*/}"* ]] || return 1
+    ! in_notes "$cwd" && ! in_notes "$project"
+}
+
+lasting_cd() {
+    [[ -z $agent_id && $background != true && $cwd == /* ]] || return 1
+    ((${#fields[0]} <= 65536)) || return 1
+    [[ $cmd =~ (^|[^A-Za-z0-9_-])(cd|pushd)($|[^A-Za-z0-9_-]) ]]
 }
 
 bare_cat_wanted() {
@@ -635,10 +653,13 @@ bare_cat_wanted() {
 }
 
 rules=$(printf '%s' "$cmd" | gawk "$prog" 2>/dev/null) || rules=
-want_cd=0 want_cat=0
-if lead_cd_wanted; then want_cd=1; fi
+want_cd=0 want_notes=0 want_cat=0
+if lasting_cd; then
+    if lead_cd_wanted; then want_cd=1; fi
+    if notes_cd_wanted; then want_notes=1; fi
+fi
 if bare_cat_wanted; then want_cat=1; fi
-if ((want_cd || want_cat)); then
+if ((want_cd || want_notes || want_cat)); then
     answer=$(printf '%s' "$cmd" | CD_CWD=$cwd gawk "$cdprog" 2>/dev/null) || answer=
     end=
     [[ $answer != *$'\n'* ]] || end=${answer#*$'\n'}
@@ -647,6 +668,9 @@ if ((want_cd || want_cat)); then
     fi
     if ((want_cd)) && [[ $end == *$inside && ($end == "${project%/}"/* || $end == "${cwd%/}"/*) ]]; then
         rules+=${rules:+$'\n'}lead-worktree-cd
+    fi
+    if ((want_notes)) && [[ -n $end ]] && in_notes "$end"; then
+        rules+=${rules:+$'\n'}lead-notes-cd
     fi
 fi
 [[ -n $rules ]] || exit 0
@@ -661,11 +685,12 @@ declare -A msg=(
     [loop-no-limit]="this loop has no timeout, counter or break; bound it (timeout N, a counter, a break)."
     [bare-cat]="cat without a file waits for input that never comes, which can hang the command for minutes; leave it out."
     [lead-worktree-cd]="a cd that lasts makes Claude Code take the worktree for this session's own folder, tell it not to go back, and workflow-land refuse; write git -C <worktree> ..., or (cd <worktree> && ...) in parentheses."
+    [lead-notes-cd]="a cd that lasts moves this session into the notes repo, where its next agent's worktree would be made; workflow-notes commit needs no cd (paths relative to the project's notes folder, or full ones), and anything else can run as (cd <notes folder> && ...) in parentheses."
 )
 
 mode_of() {
     local m=warn line
-    [[ $1 != bare-cat && $1 != lead-worktree-cd ]] || m=deny
+    [[ $1 != bare-cat && $1 != lead-worktree-cd && $1 != lead-notes-cd ]] || m=deny
     if [[ -r $modes ]]; then
         while IFS= read -r line || [[ -n $line ]]; do
             line=${line%%#*}
@@ -684,7 +709,6 @@ if [[ -n $cwd ]]; then
     if [[ -n $common ]]; then
         repo=$(basename "$(dirname "$common")")
         # A project's folder in the notes repo is the one with a STATUS.md.
-        notes=$(realpath -m -- "${WORKFLOW_NOTES_DIR:-${HOME:-}/repos/notes}")
         if [[ $common == "$notes/.git" ]]; then
             at=$(realpath -- "$cwd")
             while [[ $at == "$notes"/* && ! -e $at/STATUS.md ]]; do at=${at%/*}; done
