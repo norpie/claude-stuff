@@ -9,7 +9,8 @@ Usage: workflow-slots take N [--wait]
        workflow-slots release [N]
        workflow-slots status [--json]
 
-  take N [--wait]  record up to N slots (1 to 999) for this repo and session; prints how many it got, 0 included.
+  take N [--wait]  record up to N slots (1 to 999) for this repo and session, on top of those it holds; prints
+                   "took <got> of N; now holds <total>", the total being this session's in this repo.
                    --wait waits up to 5 minutes (WORKFLOW_SLOTS_WAIT_SECONDS) for all N before taking what is free
   release [N]      give back N slots, or all of them; prints how many are still held
   status [--json]  the cap, how many are taken and by whom
@@ -155,7 +156,7 @@ do_take() {
         write_mine $((my_count + got)) "${my_since:-$(date -u +%FT%TZ)}"
     fi
     ((got >= asked)) || log_short "$asked" "$got"
-    echo "$got"
+    echo "took $got of $asked; now holds $((my_count + got))"
 }
 
 cmd_take() {
