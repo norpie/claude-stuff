@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Checks workflow-lead against repos, state, a tmux directory and a fake claude of its own, never the real ones.
-# Usage: lead-test.sh <workflow-lead>
+# Usage: lead-test.sh <workflow-lead> [oom]. `oom` runs only the check that a lead outlives a child that runs out of
+# memory, which needs a systemd user session and uses 64 MB in scopes of its own.
 # shellcheck disable=SC2016,SC2329
 set -euo pipefail
 
 lead=$(realpath "$1")
 tmp=$(realpath "$(mktemp -d)")
+mode=${2-}
+real_runtime=${XDG_RUNTIME_DIR-}
 unset "${!CLAUDE@}" "${!WORKFLOW_@}" "${!GIT_@}" TMUX TMUX_PANE
 export HOME=$tmp/home XDG_RUNTIME_DIR=$tmp/run XDG_STATE_HOME=$tmp/state TMUX_TMPDIR=$tmp/tmux TZ=UTC
 export WORKFLOW_REPOS_DIR=$tmp/repos WORKFLOW_NOTES_DIR=$tmp/repos/notes WORKFLOW_ORCHESTRATOR_DIR=$tmp/data
@@ -24,8 +27,14 @@ kill_servers() {
         rm -f -- "$sock"
     done
 }
+# The scopes of `oom` that are known to be this run's.
+scopes=()
 finish() {
+    local scope
     kill_servers
+    for scope in "${scopes[@]}"; do
+        systemctl --user stop "$scope" 2>/dev/null || true
+    done
     rm -rf -- "${tmp:?}"
 }
 trap finish EXIT
@@ -62,6 +71,7 @@ done
 printf '%s\n' "$@" >"$fake/args"
 pwd -P >"$fake/dir"
 printf '%s' "${!CLAUDE@}" >"$fake/env"
+echo $$ >"$fake/pid"
 if [[ -e $fake/quit ]]; then exit 0; fi
 if [[ -e $fake/silent ]]; then
     echo "fake claude: cannot start"
@@ -70,6 +80,21 @@ fi
 jq --arg cwd "$PWD" --arg id "$id" --arg name "$name" --argjson pid $$ \
     '. + [{cwd: $cwd, sessionId: $id, pid: $pid, name: $name}]' "$fake/agents.json" >"$fake/agents.new"
 mv "$fake/agents.new" "$fake/agents.json"
+if [[ -e $fake/hog ]]; then
+    for ((i = 0; i < 600; i++)); do
+        [[ ! -e $fake/go ]] || break
+        sleep 0.1
+    done
+    cgroup=$(</proc/self/cgroup)
+    # Never without the limit, whatever the test believes it has set.
+    [[ -e $fake/go && $(<"/sys/fs/cgroup${cgroup#0::}/memory.max") == 67108864 ]] || exit 4
+    got=0
+    (
+        ulimit -v 1000000
+        exec tail /dev/zero
+    ) || got=$?
+    echo "$got" >"$fake/child"
+fi
 exec sleep 600
 EOF
 # tmux starts its shell as a login shell, whose profile may put a real claude before the fake one.
@@ -78,6 +103,21 @@ cat >"$tmp/bin/pane-shell" <<EOF
 PATH=$tmp/bin:\$PATH exec $bash --noprofile --norc -i
 EOF
 chmod +x "$tmp/bin/claude" "$tmp/bin/pane-shell"
+# Only `oom` may reach the user's manager: the fake makes no scope unless a case asks it to.
+if [[ $mode != oom ]]; then
+    cat >"$tmp/bin/systemd-run" <<EOF
+#!$bash
+fake=$fake
+EOF
+    cat >>"$tmp/bin/systemd-run" <<'EOF'
+[[ -e $fake/scopes ]] || exit 1
+printf '%s\n' call "$@" >>"$fake/systemd-run"
+while [[ $1 != -- ]]; do shift; done
+shift
+exec "$@"
+EOF
+    chmod +x "$tmp/bin/systemd-run"
+fi
 export PATH=$tmp/bin:$PATH SHELL=$tmp/bin/pane-shell
 
 repos=$WORKFLOW_REPOS_DIR
@@ -127,6 +167,82 @@ refused() { # <what> <pattern>
     no_server "$1"
     ok "refused: $1"
 }
+
+# The last part of a process's cgroup that names a unit.
+unit_of() { # <pid>
+    tr / '\n' <"/proc/$1/cgroup" | grep -E '^[A-Za-z0-9:_.@-]+\.(service|scope)$' | tail -n 1
+}
+# A zombie has ended.
+alive() { # <pid>
+    [[ -e /proc/$1/status ]] && ! grep -q '^State:[[:space:]]*Z' "/proc/$1/status" 2>/dev/null
+}
+gone() { ! alive "$1"; }
+wait_for() { # <seconds> <what> <command...>
+    local end=$((SECONDS + $1)) what=$2
+    shift 2
+    until "$@"; do
+        ((SECONDS < end)) || fail "$what"
+        sleep 0.1
+    done
+}
+limited() { # <pid> <scope>
+    local cgroup dir
+    cgroup=$(<"/proc/$1/cgroup")
+    dir=/sys/fs/cgroup${cgroup#0::}
+    [[ $dir == */"$2" ]] || fail "process $1 isn't in $2: $cgroup"
+    expect "$2: memory.max" "$(<"$dir/memory.max")" 67108864
+    expect "$2: memory.swap.max" "$(<"$dir/memory.swap.max")" 0
+}
+
+if [[ $mode == oom ]]; then
+    # systemd-run and systemctl find the user's manager through the runtime directory.
+    ln -s "$real_runtime/systemd" "$real_runtime/bus" "$XDG_RUNTIME_DIR/"
+
+    reset
+    touch "$fake/hog"
+    WORKFLOW_LEAD_SOCKET=leads WORKFLOW_LEAD_WAIT_SECONDS=30 run start demo --slots 1
+    expect "start ($out $err)" "$status" 0
+    pid=$(<"$fake/pid")
+    scope=$(unit_of "$pid")
+    # Without a scope of its own the fake claude is in one of the user's, which must not be limited or stopped.
+    [[ $scope == run-*.scope && $scope != "$(unit_of $$)" &&
+        $(systemctl --user show -p Description --value "$scope") == lead-demo ]] ||
+        fail "the fake claude got no scope of its own: $scope"
+    scopes+=("$scope")
+    expect "the scope's policy" "$(systemctl --user show -p OOMPolicy --value "$scope")" continue
+    server=$(tmux -S "$named_sock" display -p -t =__ai_leads__: '#{pid}')
+    expect "the scope's PartOf" "$(systemctl --user show -p PartOf --value "$scope")" "$(unit_of "$server")"
+    ok "the lead runs in $scope"
+
+    systemctl --user set-property --runtime "$scope" MemoryMax=64M MemorySwapMax=0
+    limited "$pid" "$scope"
+    touch "$fake/go"
+    wait_for 60 "the child didn't end" test -s "$fake/child"
+    expect "the child's status" "$(<"$fake/child")" 137
+    sleep 3
+    alive "$pid" || fail "the lead ended with its child"
+    ok "continue: the child is killed and the lead lives on"
+
+    rm -f -- "$fake/pid" "$fake/go" "$fake/child"
+    stop=lead-test-$$-stop.scope
+    scopes+=("$stop")
+    systemd-run --user --scope --quiet --collect --unit="$stop" -p OOMPolicy=stop -p MemoryMax=64M \
+        -p MemorySwapMax=0 -- claude --session-id stop -n stop >"$tmp/stop.out" 2>&1 &
+    wait_for 10 "no fake claude under OOMPolicy=stop" test -s "$fake/pid"
+    stopped=$(<"$fake/pid")
+    limited "$stopped" "$stop"
+    alive "$stopped" || fail "the fake claude under OOMPolicy=stop ended early"
+    touch "$fake/go"
+    wait_for 10 "stop: the parent outlived its child" gone "$stopped"
+    ok "stop: the parent ends with its child"
+
+    alive "$pid" || fail "the lead ended early"
+    tmux -S "$named_sock" kill-server
+    wait_for 10 "the lead outlived its tmux server" gone "$pid"
+    ok "killing the tmux server ends the lead"
+    echo "the memory check passed"
+    exit
+fi
 
 reset
 echo 'State: DRAFT, not agreed' >"$table"
@@ -281,6 +397,47 @@ expect "replaced prompt" "$(tail -n 1 "$fake/args")" "Reply with ready."
 expect "named window" "$(windows "$named_sock")" lead-demo
 flock -n "$lock" true || fail "the lock is still held"
 ok "a named socket and another prompt"
+
+reset
+touch "$fake/scopes"
+run start demo --slots 2 --dry-run
+expect "dry run exit" "$status" 0
+[[ ! -e $fake/systemd-run ]] || fail "a dry run ran systemd-run"
+WORKFLOW_LEAD_SOCKET=leads WORKFLOW_LEAD_WAIT_SECONDS=30 run start demo --slots 2
+expect "start in a scope ($out $err)" "$status" 0
+[[ $(tail -n 1 <<<"$out") =~ ^started\ lead-demo:\ session\ ($uuid), ]] || fail "start in a scope: $out"
+arguments="--dangerously-skip-permissions
+--session-id
+${BASH_REMATCH[1]}
+-n
+lead-demo
+$(default_prompt 2)"
+options="call
+--user
+--scope
+--quiet
+--collect
+--expand-environment=no
+--description=lead-demo
+-p
+OOMPolicy=continue"
+# The server's cgroup is this script's, and a build sandbox may show none that names a unit.
+if unit_of $$ >/dev/null; then
+    options+="
+-p
+PartOf=unit"
+fi
+expect "systemd-run's calls" \
+    "$(sed -E 's/^PartOf=[A-Za-z0-9:_.@-]+\.(service|scope)$/PartOf=unit/' "$fake/systemd-run")" \
+    "$options
+--
+true
+$options
+--
+claude
+$arguments"
+expect "arguments in a scope" "$(<"$fake/args")" "$arguments"
+ok "the lead starts in a scope where one can be made"
 
 reset
 touch "$fake/silent"

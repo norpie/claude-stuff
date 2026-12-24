@@ -15,7 +15,9 @@ Usage: workflow-lead start <repo> --slots N [--dry-run]
 Starts the lead of a repo that uses the workflow, in a window lead-<name> of the tmux session __ai_leads__.
 <repo> is a path (with a / in it, or .) or the name of one of the repos workflow-projects lists. N, 1 to 999, is
 the number of worker slots the lead is told to take. --dry-run prints the checks and the command line, and writes
-nothing.
+nothing. Where a scope can be made, a real start runs that line in a systemd scope of its own with
+OOMPolicy=continue, so that a program under the lead that runs out of memory dies without ending the lead.
+systemd-run comes from the caller's PATH.
 
 Nothing starts unless the orchestrator's table is agreed, a slot is free, no session works in the repo, the repo
 had no launch in the last 30 minutes and its trust dialog was accepted.
@@ -210,6 +212,29 @@ open_window() { # <window name>; prints the pane's id
     fi
 }
 
+# Sets `prefix` to what runs the line in a scope where an out-of-memory kill under it ends nothing else, or leaves
+# it empty where no scope can be made.
+set_prefix() { # <window name> <pane id>
+    local pid cgroup part unit=''
+    if pid=$("${tmux_cmd[@]}" display -p -t "$2" '#{pid}') && cgroup=$(<"/proc/$pid/cgroup"); then
+        while IFS= read -r part; do
+            # Another character would need quoting that fish and bash don't share.
+            if [[ $part =~ ^[A-Za-z0-9:_.@-]+\.(service|scope)$ ]]; then
+                unit=$part
+            fi
+        done <<<"${cgroup//\//$'\n'}"
+    fi
+    # Without a description of its own, systemd would log the whole prompt as one.
+    local scope=(systemd-run --user --scope --quiet --collect --expand-environment=no "--description=$1"
+        -p OOMPolicy=continue)
+    # As tmux does for its pane scopes, so that stopping the server's unit still ends what runs in the pane.
+    [[ -z $unit ]] || scope+=(-p "PartOf=$unit")
+    scope+=(--)
+    if timeout 10 "${scope[@]}" true >/dev/null 2>&1; then
+        prefix="${scope[*]} "
+    fi
+}
+
 listed() { # <session id>
     local json
     json=$(timeout 30 claude agents --json 2>/dev/null) || return 1
@@ -288,7 +313,8 @@ cmd_start() {
         tmux_cmd=(env -u TMUX -u TMUX_PANE tmux)
     fi
     pane=$(open_window "$name") || start_failed "tmux opened no window for $name"
-    { "${tmux_cmd[@]}" send-keys -t "$pane" -l -- "$line" && "${tmux_cmd[@]}" send-keys -t "$pane" Enter; } ||
+    set_prefix "$name" "$pane"
+    { "${tmux_cmd[@]}" send-keys -t "$pane" -l -- "$prefix$line" && "${tmux_cmd[@]}" send-keys -t "$pane" Enter; } ||
         start_failed "tmux couldn't type the line into pane $pane"
 
     deadline=$((SECONDS + wait_seconds))
@@ -312,7 +338,7 @@ cmd_start() {
 
 tmux_session=__ai_leads__
 tmux_cmd=()
-slots='' repo='' record=''
+slots='' repo='' record='' prefix=''
 
 [[ $# -gt 0 ]] || bad_usage "no command given"
 cmd=$1
