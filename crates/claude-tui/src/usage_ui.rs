@@ -572,8 +572,8 @@ fn meter_view(l: Option<LimitText>) -> View {
                     };
                     for (x, c) in meter_cells(usize::from(width), &l).iter().enumerate() {
                         let style = CanvasStyle::default()
-                            .fg(paint(c.fg).into())
-                            .bg(paint(c.bg).into());
+                            .color(paint(c.fg).into())
+                            .background(paint(c.bg).into());
                         buffer.set(x as u16, 0, &c.ch.to_string(), style);
                     }
                 }
@@ -644,8 +644,8 @@ fn chart_view(
                                     continue;
                                 }
                                 let mut style = CanvasStyle::default()
-                                    .fg(colors.get(ink_var(cell.ink)).into());
-                                style.bg = cell.bg.map(|b| colors.get(ink_var(b)).into());
+                                    .color(colors.get(ink_var(cell.ink)).into());
+                                style.background = cell.bg.map(|b| colors.get(ink_var(b)).into());
                                 buffer.set(x as u16, y as u16, &cell.ch.to_string(), style);
                             }
                         }
