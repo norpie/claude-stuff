@@ -645,69 +645,82 @@ exits 0 "$lock" --build --limit 1 true
 WORKFLOW_LOCK_LIMIT_SECONDS=1 exits 124 "$lock" --build --first sleep 20
 ok "--first has no limit by default with --need, and --limit takes 1 to 240"
 
-# The limit's timer is the lock's only child that is a `sleep`: the commands here are shells.
-timer_of() { # <lock pid>
+# Stopping a task kills whatever a lock runs beside its command, such as a timer for the limit.
+beside() { # <lock pid> <command pid>
     local child
     for child in $(<"/proc/$1/task/$1/children"); do
-        [[ $(<"/proc/$child/comm") != sleep ]] || { echo "$child" && return; }
+        [[ $child == "$2" ]] || echo "$child"
     done
-    return 1
 }
-has_timer() { timer_of "$1" >/dev/null; }
-# True once the lock has a timer other than the killed one, or has ended without.
-moved_on() { # <lock pid> <killed timer>
-    local timer
-    gone "$1" || { timer=$(timer_of "$1") && [[ $timer != "$2" ]]; }
-}
-kill_timer() { # <lock pid>
-    local killed
-    eventually "the limit's timer runs" has_timer "$1"
-    killed=$(timer_of "$1")
-    kill -TERM "$killed"
-    eventually "the lock notices its killed timer" moved_on "$1" "$killed"
+kill_beside() { # <lock pid> <the file with the command's pid>
+    local others
+    eventually "the command runs" test -s "$2"
+    sleep 0.2
+    others=$(beside "$1" "$(<"$2")")
+    # shellcheck disable=SC2086
+    [[ -z $others ]] || kill -TERM $others
 }
 
 new_case
 WORKFLOW_LOCK_LIMIT_SECONDS=30 "$lock" --build sh -c \
-    'until [ -e "$T/go.killed" ] || [ -e "$T/stop" ]; do sleep 0.05; done; exit 7' 2>"$tmp/killed.err" &
+    'echo $$ >"$T/killed.pid"; until [ -e "$T/go.killed" ] || [ -e "$T/stop" ]; do sleep 0.05; done; exit 7' \
+    2>"$tmp/killed.err" &
 holder=$!
-kill_timer "$holder"
+kill_beside "$holder" "$tmp/killed.pid"
+sleep 0.2
+! gone "$holder" || fail "a run ends when the processes beside its command are killed"
 go killed
 got=0
 wait "$holder" || got=$?
-[[ $got == 7 ]] || fail "a run whose timer was killed exits $got, not 7"
-! grep -q 'stopped at its limit' "$tmp/killed.err" || fail "a killed timer is reported as the limit"
-ok "a killed timer isn't the limit: the command runs on and its status comes back"
+[[ $got == 7 ]] || fail "a run exits $got, not 7, after the processes beside its command were killed"
+! grep -q 'stopped at its limit' "$tmp/killed.err" || fail "a killed process is reported as the limit"
+ok "a run goes on when the processes beside its command are killed, and its status comes back"
 
 new_case
 read -r began _ </proc/uptime
-WORKFLOW_LOCK_LIMIT_SECONDS=3 "$lock" --build sh -c 'sleep 30; :' 2>"$tmp/killed.err" &
+WORKFLOW_LOCK_LIMIT_SECONDS=3 "$lock" --build sh -c 'echo $$ >"$T/killed.pid"; sleep 30; :' 2>"$tmp/killed.err" &
 holder=$!
-kill_timer "$holder"
+kill_beside "$holder" "$tmp/killed.pid"
 got=0
 wait "$holder" || got=$?
 read -r ended _ </proc/uptime
 took=$((10#${ended/./} - 10#${began/./}))
-[[ $got == 124 ]] || fail "a run past its limit after a killed timer exits $got, not 124"
+[[ $got == 124 ]] || fail "a run past its limit exits $got, not 124, after the processes beside its command were killed"
 grep -q 'stopped at its limit of 3 s' "$tmp/killed.err" || fail "the limit isn't reported"
 ((took >= 300 && took < 2500)) || fail "a limit of 3 s stopped the run after $took cs"
-ok "a run whose timer was killed is still stopped at its limit"
+ok "a run is still stopped at its limit when the processes beside its command were killed"
 
+# Bash loses the status of a child that ends just before a signal interrupts its `wait`. For that the lock may get no
+# CPU time between the two: until its command has ended it has idle priority and shares a CPU with busy loops.
+cpu=$(taskset -cp $$ | sed 's/.*: //; s/[-,].*//')
+is_over() { gone "$1" || grep -q '^State:.Z' "/proc/$1/status"; }
+mkfifo "$tmp/never"
 for round in 1 2 3 4 5; do
     new_case
     WORKFLOW_LOCK_LIMIT_SECONDS=30 "$lock" --build sh -c \
-        'trap "exit 42" TERM; echo $$ >"$T/stopped.pid"; while [ ! -e "$T/stop" ]; do sleep 0.05; done' \
-        2>"$tmp/stopped.err" &
+        'trap "exit 42" TERM; echo $$ >"$T/stopped.pid"; read -r _ <>"$T/never"' 2>"$tmp/stopped.err" &
     holder=$!
     eventually "the command runs" test -s "$tmp/stopped.pid"
-    eventually "the limit's timer runs" has_timer "$holder"
-    kill -TERM "$holder" "$(timer_of "$holder")" "$(<"$tmp/stopped.pid")"
+    command=$(<"$tmp/stopped.pid")
+    sleep 0.05
+    others=$(beside "$holder" "$command")
+    taskset -cp "$cpu" "$holder" >/dev/null
+    chrt -i -p 0 "$holder"
+    taskset -c "$cpu" timeout 5 sh -c \
+        'for i in 1 2 3 4; do until [ -e "$T/go.stopped" ]; do :; done & done; wait' &
+    busy=$!
+    sleep 0.05
+    # shellcheck disable=SC2086
+    kill -TERM $others "$command" "$holder"
+    eventually "the command ends" is_over "$command"
+    go stopped
+    wait "$busy" || true
     got=0
     wait "$holder" || got=$?
-    [[ $got == 42 ]] || fail "round $round: a run stopped with its timer exits $got, not 42"
+    [[ $got == 42 ]] || fail "round $round: a run stopped together with its lock exits $got, not 42"
     ! grep -q 'stopped at its limit' "$tmp/stopped.err" || fail "round $round: a stop is reported as the limit"
 done
-ok "a signal to the lock, its timer and its command at once gives the command's status (5 rounds)"
+ok "a signal to the lock and all under it at once gives the command's status (5 rounds)"
 
 # Starts the runs behind a holder h, 0.2 s apart, each waiting before the next arrives.
 line_up() { # <options for every run> -- <names...>

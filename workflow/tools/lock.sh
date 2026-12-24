@@ -911,26 +911,13 @@ tree_of() { # <pid>: it and every process under it
     done
     echo "${out[*]}"
 }
-timer=''
-start_timer() { # <seconds>
-    (
-        for fd in "${fds[@]}"; do exec {fd}>&-; done
-        exec "$setpriv_bin" --pdeathsig KILL sleep "$1"
-    ) &
-    timer=$!
-}
-# The timer for what is left of a period that began at <start>, at least 1 s.
-resume_timer() { # <seconds> <start>
-    local left
-    uptime_now
-    left=$(($1 * 100 - (now - $2)))
-    ((left >= 100)) || left=100
-    start_timer "$((left / 100)).$((left / 10 % 10))$((left % 10))"
-}
+# Nothing is written to this pipe: reading it with a timeout is a sleep that a trap interrupts and that needs no process.
+exec {idle_fd}<> <(:)
+fds+=("$idle_fd")
 
 started=$SECONDS
 uptime_now
-limit_from=$now stop_from=0
+limit_from=$now limit_left=$((limit_seconds * 100))
 # Bash starts background jobs with SIGINT and SIGQUIT ignored and stdin on /dev/null, hence env and <&0.
 launch() {
     (
@@ -943,44 +930,42 @@ launch() {
     child=$! phase=running
 }
 launch "$@"
-((limit_seconds == 0)) || start_timer "$limit_seconds"
-timed_out='' stop_pids=''
+timed_out='' stop_pids='' pause=20
 while :; do
-    signalled='' ended=''
-    status=0
-    if [[ -n $timer ]]; then
-        wait -n -p ended "$child" "$timer" || status=$?
-    else
-        wait "$child" || status=$?
-    fi
-    # An ending is acted on even with a signal pending: a second wait for a collected job gives 127.
-    if [[ -n $timer && ${ended-} == "$timer" ]]; then
-        timer=''
-        # A timer that didn't end with 0 was killed, as TaskStop does to every process it finds: no time ran out.
-        if ((status != 0)); then
+    # Bash loses a child's status for good, and takes the child for running, when a trapped signal ends `wait` in the
+    # moment that it collects the child. In a `read` it collects an ended child safely, so `wait` is only for afterwards:
+    # it then has the status however often it is interrupted.
+    while { read -r stat <"/proc/$child/stat"; } 2>/dev/null; do
+        # An ended child that bash didn't collect on its SIGCHLD is collected when bash waits for another.
+        [[ ${stat##*) } != Z* ]] || (:)
+        uptime_now
+        if ((limit_left > 0 && now - limit_from >= limit_left)); then
             if [[ -z $timed_out ]]; then
-                resume_timer "$limit_seconds" "$limit_from"
+                timed_out=1
+                stop_pids=$(tree_of "$child")
+                shown="$limit_seconds s"
+                ((limit_seconds % 60 != 0)) || shown="$((limit_seconds / 60)) min"
+                echo "workflow-lock: stopped at its limit of $shown, a hang or a run too long to share the lock;" \
+                    "one that needs longer takes --limit <minutes>" >&2
+                # shellcheck disable=SC2086
+                kill -TERM $stop_pids 2>/dev/null || true
+                uptime_now
+                limit_from=$now limit_left=500 pause=20
             else
-                resume_timer 5 "$stop_from"
+                # shellcheck disable=SC2086
+                kill -KILL $stop_pids 2>/dev/null || true
+                limit_left=0
             fi
-        elif [[ -z $timed_out ]]; then
-            timed_out=1
-            stop_pids=$(tree_of "$child")
-            if ((limit_seconds % 60 == 0)); then shown="$((limit_seconds / 60)) min"; else shown="$limit_seconds s"; fi
-            echo "workflow-lock: stopped at its limit of $shown, a hang or a run too long to share the lock;" \
-                "one that needs longer takes --limit <minutes>" >&2
-            # shellcheck disable=SC2086
-            kill -TERM $stop_pids 2>/dev/null || true
-            uptime_now
-            stop_from=$now
-            start_timer 5
-        else
-            # shellcheck disable=SC2086
-            kill -KILL $stop_pids 2>/dev/null || true
         fi
-        continue
-    fi
-    [[ -z $signalled || ${ended-} == "$child" ]] || continue
+        printf -v timeout '0.%03d' "$pause"
+        read -r -t "$timeout" -u "$idle_fd" || true
+        ((pause = pause < 220 ? pause * 9 / 8 : 250))
+    done
+    signalled=1
+    while [[ -n $signalled ]]; do
+        signalled='' status=0
+        wait "$child" || status=$?
+    done
     # A load is never run without its scope, which is what stops it.
     if [[ -n $ready_fd && $mode != load && -z $got_signal$timed_out ]] && ((status > 0 && status <= 128)) &&
         ! read -r -t 0 -u "$ready_fd"; then
@@ -991,7 +976,6 @@ while :; do
     fi
     break
 done
-[[ -z $timer ]] || kill "$timer" 2>/dev/null || true
 if [[ -n $timed_out ]]; then
     # shellcheck disable=SC2086
     kill -KILL $stop_pids 2>/dev/null || true
