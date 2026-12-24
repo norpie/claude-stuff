@@ -218,12 +218,13 @@ set_prefix() { # <window name> <pane id>
     local pid cgroup part unit=''
     if pid=$("${tmux_cmd[@]}" display -p -t "$2" '#{pid}') && cgroup=$(<"/proc/$pid/cgroup"); then
         while IFS= read -r part; do
-            # Another character would need quoting that fish and bash don't share.
-            if [[ $part =~ ^[A-Za-z0-9:_.@-]+\.(service|scope)$ ]]; then
+            if [[ $part =~ \.(service|scope)$ ]]; then
                 unit=$part
             fi
         done <<<"${cgroup//\//$'\n'}"
     fi
+    # Another character would need quoting that fish and bash don't share. An outer unit is no substitute.
+    [[ $unit =~ ^[A-Za-z0-9:_.@-]*$ ]] || unit=''
     # Without a description of its own, systemd would log the whole prompt as one.
     local scope=(systemd-run --user --scope --quiet --collect --expand-environment=no "--description=$1"
         -p OOMPolicy=continue)
