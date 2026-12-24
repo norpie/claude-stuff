@@ -470,7 +470,7 @@ done
 exits 2 "$lock" --need gamma true
 grep -q 'alpha beta' "$tmp/exits.err" || fail "the refusal doesn't list the registered names"
 exits 2 "$lock" --need 'alph.' true
-exits 2 "$lock" --first --build true
+exits 2 "$lock" --first --quiet true
 exits 2 "$lock" --build --quiet true
 exits 2 "$lock" --build
 WORKFLOW_LOCK_LOAD_SECONDS=181 exits 2 "$lock" --load true
@@ -637,7 +637,8 @@ WORKFLOW_LOCK_LIMIT_SECONDS=1 exits 0 "$lock" --need alpha --first sleep 2
     fail "a run past its limit went on"
 for bad in 0 241 x; do exits 2 "$lock" --build --limit "$bad" true; done
 exits 0 "$lock" --build --limit 1 true
-ok "--first has no limit by default, and --limit takes 1 to 240"
+WORKFLOW_LOCK_LIMIT_SECONDS=1 exits 124 "$lock" --build --first sleep 20
+ok "--first has no limit by default with --need, and --limit takes 1 to 240"
 
 # The limit's timer is the lock's only child that is a `sleep`: the commands here are shells.
 timer_of() { # <lock pid>
@@ -1052,6 +1053,41 @@ let_all_go b1 b2 b3 b4 b5 b6 b7
 ended b1 b2 b3 b4 b5 b6 b7
 ok "builds held too long by the pressure start one at a time, oldest first"
 unset WORKFLOW_LOCK_PACE_LONGEST WORKFLOW_LOCK_PACE_LATE_SECONDS
+
+new_case
+pressure 90.00
+start b1 --build
+running b1
+line_up --build -- b2 b3
+start q1 --quiet
+waits q1
+start f1 --build --first
+running f1
+start f2 --first --build
+running f2
+! started b2 || fail "b2 started with a --first build"
+let_all_go b1 f1 f2 b2 b3 q1
+ended b1 f1 f2 b2 b3 q1
+[[ $(head -n 3 "$tmp/order" | paste -sd ' ') == 'b1 f1 f2' ]] || fail "--first builds: $(paste -sd ' ' "$tmp/order")"
+ok "a --first build starts at once at high pressure, before builds and quiet runs that wait"
+
+new_case
+start q1 --quiet
+running q1
+line_up --quiet -- q2 q3
+start f1 --build --first
+waits f1
+start b1 --build
+waits b1
+go q1
+running f1
+waits q2
+go f1
+running q2
+let_all_go q2 q3 b1
+ended q1 q2 q3 f1 b1
+order q1 f1 q2 q3 b1
+ok "a --first build waits for the quiet run that has the machine, then goes before the rest of the batch"
 
 new_case
 for content in missing 'full avg10=99.00 avg60=99.00' 'some avg10=x avg60=99.00' 'some avg10=99.00' ''; do

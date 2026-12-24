@@ -11,14 +11,16 @@ Usage: workflow-lock [options] <command> [args]
   --quiet        hold the machine alone
   --load         hold the machine alone, in a systemd scope stopped after 3 minutes
   --need <name>  hold a resource from ~/.claude/workflow/resources.toml; may be repeated and combined
-  --first        go before everyone else waiting for the --need resources; for runs the user starts by hand
+  --first        go before everyone else waiting for the --need resources, and as a --build run also for the machine,
+                 whatever the CPU pressure; only for runs the user starts by hand or is waiting for
   --limit <min>  stop the command and its children after this many minutes of holding the lock (1 to 240)
   --memory-limit <GB>  give the run this much memory instead of 32 GB (1 to 999)
 
 While builds run or wait, --quiet and --load runs let them go first until 20 minutes after the last such run
 ended; then all that wait run one after another, starting for at most 10 minutes before the builds go again.
 While 6 builds or more run, further ones start one at a time, and only while CPU pressure is low.
-A run is stopped at its limit, 20 minutes for --build and 60 otherwise; a --first run has none unless given one.
+A run is stopped at its limit, 20 minutes for --build and 60 otherwise; one with --first and --need has none unless
+given one.
 A run and all its processes get 32 GB of memory, without swap, and one that passes it is killed.
 The lock ends with the command, and background processes the command leaves don't keep it.
 Without options the command holds its repo's own lock, kept for repos that still use it.
@@ -104,7 +106,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ $# -gt 0 ]] || die "no command given (see --help)"
 [[ -n $mode || ${#names[@]} -gt 0 ]] || die "say what to hold: --build, --quiet, --load or --need <name>"
-[[ -z $first || ${#names[@]} -gt 0 ]] || die "--first goes with --need"
+[[ -z $first || ${#names[@]} -gt 0 || $mode == build ]] || die "--first goes with --need or --build"
 
 resources=${WORKFLOW_RESOURCES:-$HOME/.claude/workflow/resources.toml}
 wanted=()
@@ -159,7 +161,7 @@ limit_seconds=0
 if [[ $mode != load ]]; then
     if [[ -n $limit ]]; then
         limit_seconds=$((limit * 60))
-    elif [[ -z $first ]]; then
+    elif [[ -z $first || ${#names[@]} -eq 0 ]]; then
         limit_seconds=3600
         [[ $mode != build ]] || limit_seconds=1200
     fi
@@ -312,7 +314,7 @@ take_ticket() { # <base> <kind> [alone]
     # A 9th line marks a ticket of this version; `alone` on a name's says the run will want the machine alone.
     local version="2${3:+ $3}"
     ticket_kind=$2
-    [[ -z $first || $base != need-* ]] || class=0
+    [[ -z $first || ($base != need-* && $2 != build) ]] || class=0
     exec {seq_fd}>>"$dir/$base.seq"
     flock "$seq_fd"
     seq=''
@@ -518,7 +520,7 @@ pace_allows() { # <builds running> <0-based place in line>
 open='' reason='' detail='' place=0
 machine_state() {
     local i file fields due='' alone_held='' builds=0 builds_waiting=0 first_alone='' mine='' alone_ahead=0
-    local alone_waiting=0 entry pids=' ' build_place=0
+    local alone_waiting=0 entry pids=' ' build_place=0 first_build=''
     can_go='' next_ticket='' open='' reason='' detail='' place=0
     read_state
     if ((batch_start > 0 && now - batch_start < batch_length)); then open=1; fi
@@ -536,6 +538,7 @@ machine_state() {
             mine=$i
             build_place=$builds_waiting
         fi
+        [[ ${live_kinds[i]} != build || ${file##*/machine.} != 0* ]] || first_build=1
         if [[ ${live_kinds[i]} == alone && -n ${live_new[i]} ]]; then
             [[ -n $first_alone ]] || first_alone=$i
             [[ -n $mine ]] || alone_ahead=$((alone_ahead + 1))
@@ -556,7 +559,10 @@ machine_state() {
     if [[ $ticket_kind == alone ]]; then
         place=$((alone_ahead + 1))
         [[ $first_alone == "$mine" ]] || next_ticket=${live_tickets[${first_alone:-$mine}]}
-        if [[ -z $alone_held && $first_alone == "$mine" ]]; then
+        if [[ -n $first_build ]]; then
+            reason=line
+            detail='; a --first build goes before it'
+        elif [[ -z $alone_held && $first_alone == "$mine" ]]; then
             if [[ -n $open || -n $due ]] || ((builds == 0 && builds_waiting == 0)); then
                 can_go=1
                 return 0
@@ -567,6 +573,12 @@ machine_state() {
             reason=line
         fi
         detail=" ($(ordinal "$place") in line to have it alone)$detail"
+    elif [[ -n $first ]]; then
+        if [[ -z $alone_held ]]; then
+            can_go=1
+            return 0
+        fi
+        reason=behind place=1 detail=', behind the run that has it alone'
     else
         [[ -z $first_alone ]] || next_ticket=${live_tickets[first_alone]}
         for entry in "${joining[@]}"; do
@@ -625,6 +637,13 @@ take_machine() {
             wait_queue
             continue
         fi
+        # A --first build also passes a run that holds the gate until the builds end. Without the gate it leaves
+        # machine.state alone.
+        if [[ -n $first && $ticket_kind == build ]]; then
+            ! flock -n -s "$machine_fd" || break
+            wait_queue
+            continue
+        fi
         if ! flock -n "$gate_fd"; then
             [[ -n $said ]] || say_waiting gate 0 ''
             wait_lock -w 2 "$gate_fd" || continue
@@ -655,7 +674,7 @@ take_machine() {
         [[ -n $opened ]] || batch_start=$now
         last_end=$now alone_pid=$$ alone_mine=1
         write_state
-    else
+    elif [[ -z $first ]]; then
         read_state
         batch_start=0 last_build=$now
         write_state

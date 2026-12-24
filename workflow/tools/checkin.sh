@@ -173,7 +173,7 @@ hold_limit_of() {
             return
         fi
     done
-    [[ $opts != *--first* ]] || return 0
+    [[ $opts != *--first* || $opts != *--need=* ]] || return 0
     [[ $opts == *--build* ]] && echo 20 || echo 60
 }
 # A run that holds one lock while it waits for another has a waiter record and isn't flagged. Once it stops

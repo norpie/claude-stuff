@@ -508,6 +508,9 @@ fn next_start(
     alone_first: bool,
     free: usize,
 ) -> usize {
+    if let Some(at) = left.iter().position(|(t, _)| t.first && t.is_build()) {
+        return at;
+    }
     // Its holder waits for the running builds to end, and nobody else starts meanwhile.
     if let Some(at) = left.iter().position(|(_, run)| gate.contains(&run.pid)) {
         return at;
@@ -546,7 +549,7 @@ fn machine_order(
     while !left.is_empty() {
         let at = next_start(&left, gate, alone_first, free);
         let (ticket, mut run) = left.remove(at);
-        let freely = ticket.is_build() && (free > 0 || !ticket.new);
+        let freely = ticket.is_build() && (free > 0 || !ticket.new || ticket.first);
         if ticket.is_build() {
             free = free.saturating_sub(1);
         } else {
@@ -1144,6 +1147,20 @@ mod tests {
         record(d, &name, holder, "s", "--quiet x", None);
         state(d, None, Some(3000), holder);
         assert_eq!(started(d), [p[1], p[0]]);
+    }
+
+    #[test]
+    fn a_first_build_is_listed_before_a_due_quiet_run() {
+        let mut kids = Children(vec![]);
+        let (dir, p) = queue(&mut kids, &["alone", "build"]);
+        let d = dir.path();
+        let first = kids.spawn();
+        ticket(d, "machine", 0, 3, first, "build", T);
+        let name = d.join("machine.0000000000003.ticket");
+        let text = std::fs::read_to_string(&name).unwrap();
+        std::fs::write(name, text + "2\n").unwrap();
+        state(d, None, Some(3000), 0);
+        assert_eq!(started(d), [first, p[0], p[1]]);
     }
 
     #[test]
