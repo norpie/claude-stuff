@@ -401,6 +401,14 @@
   - `src/files.rs`: names and folders of queue item files, and their cache (`<cache>/queue-files/<file id>/`): `prune` (least
     recently used first, down to `QUEUE_CACHE_MAX`, after each fetch and at start), `clear_parts`; `queue_download` drops the
     cached copy of what isn't shown inline.
+  - `src/downloads.rs`: `Downloads`, the files being fetched from review items, by hub, item and file: `State` (running,
+    saving, done, failed), the views for the page (the `downloads` command, the `download` event), and `notice`, which paces
+    the notification: first after 700 ms, then every 500 ms times the downloads running, since Android drops an app's updates
+    past 5 a second. In `hubs.rs`, `queue_file` reports its bytes through `progress`, and `file_part` asks for a part again
+    when the connection is replaced (the app drops it on each return to the foreground), at most `PART_WAIT` (45 s) a part.
+    `queue_download` in `lib.rs` fetches, saves and posts the notification; `save_download` opens the installer only with the
+    app in front, since Android drops it otherwise. The page's side is `downloadNode` (the button or its progress bar) and
+    `paintProgress` in `ui/queue.js`, tested in `tests/queue-files.test.mjs`.
   - `src/keepalive.rs`: keeping the hubs connected in the background: the `keepalive` plugin (Android:
     `KeepAlivePlugin`), starting and stopping `HubService` while any hub is paired, reconnecting on a change of
     the default network, and the logcat lines (tag `claude-app`).
@@ -481,7 +489,9 @@
     the last 5 s of posts and cancels, since Android cancels a group's children with its summary; `activeTags`),
     `NotifierPlugin.kt` (`active`: the shown tags), `NotifierPlugin.open` (a URL in the browser), channel `review` in `Notices.kt`, `AnswerReceiver.kt` (a button or reply: "Sending…", then to Rust; with no Rust side in
     the process, "Open the app to answer"); `MainActivity` asks `POST_NOTIFICATIONS` once; the manifest's
-    permission and receiver.
+    permission and receivers. `Notices.download` posts id 4 on the silent channel `downloads`, tag `download/<hub>/<item>/<file>`;
+    progress has a 60 s timeout, so Android removes it if the process dies, and `DownloadDismissedReceiver` keeps a swiped one
+    away until its end.
 - `crates/claude-transcript/`: what a client shows of a session, shared by `claude-app` and `claude-tui` (lib; depends on `claude-hub` without its `server` feature). `CommandState` (in `src/lib.rs`, with `From<CommandStatus>`), and the modules moved out of `claude-app` unchanged:
   - `src/orchestrator.rs`: the machine's orchestrator row (`orchestrator` stage 7): which session is the running orchestrator of a hub, and whether a hub offers one; `starts.rs` sends `ClientMsg::StartOrchestrator`. The app pins it in `ui/board.js` (`start_orchestrator` command in `src/lib.rs`, `src/hubs.rs`), the TUI in `src/board.rs` and `side_ui.rs`, both kept out of the ordinary list and counts and asking before a start.
   - `src/commands.rs`: each session's commands (this app's from sending, every client's from
@@ -580,7 +590,8 @@
     component under a wrapper box). Vim keys on lists, tables and trees come from `ui::vim_list_keys`, a
     `ListKeys` context the root provides. A list, table or field that should have the keys as it mounts takes
     tuidom's `autofocus`; a wrapper with its own `NodeRef` is for one focused later or read from outside (a ref
-    shared by two `match` arms loses the new arm's node).
+    shared by two `match` arms loses the new arm's node). `steady` is a condition for an `if` or `match` whose
+    content can hold the focus.
   - `src/toasts.rs`: `Toasts` (`fail`, `info`), filled by `ToastsFill` under the root's `Toaster`; only for what
     happened elsewhere (a start that failed later, a made folder, nothing running). A failure of the action
     just taken shows next to it: the prompt box's `error`, the `New folder` input's `error`, the answer
