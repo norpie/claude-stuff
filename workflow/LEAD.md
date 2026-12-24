@@ -48,15 +48,15 @@ lead; the rest is delegated (below). Agents started by the lead are workers and 
   A `Waiting:` notice gets no reply and no line to the user: the agent wakes when its work ends. A run missing
   from `ps` has ended (its output ends in `[exited with code N]`). (constellation, 12-16: twice a lead called a
   run lost a second after its lint ended and had it re-run.)
-- **Follow only your own runs** in a shared resource's results; agents' runs come back in their reports.
 
 ## Landing branches
 
-- **`workflow-land <branch>` lands every branch**, the lead's own code changes included, since nobody reviews those. The
-  lead reviews the diff, then runs it from the main checkout, in the background. It rebases the branch, runs what the
-  repo's `scripts/check` picks for the changes, fast-forwards `main`, and removes the worktree and the branch; `--help`
-  explains its exit codes. Write no rebase and merge commands by hand. A repo without `scripts/check` gets one first
-  (`/install-workflow`). (seer, 12-09: five stages landed by hand were on `main` before their tests ran.)
+- **`workflow-land <branch>` lands every branch**, the lead's own code changes included, since nobody reviews those.
+  The lead reviews the diff, but gives one over about 30 KB to a `reader` or `explorer` (constellation, 12-23: a lead
+  read two of 87 KB), then runs it from the main checkout, in the background. It rebases the branch, runs what the
+  repo's `scripts/check` picks for the changes, fast-forwards `main`, and removes the worktree and the branch;
+  `--help` explains its exit codes. Write no rebase and merge commands by hand. A repo without `scripts/check` gets
+  one first (`/install-workflow`). (seer, 12-09: five stages landed by hand were on `main` before their tests ran.)
 - **The lead works from the main checkout.** Review a branch by its name (`git diff main...<branch>`, `git show
   <branch>:<file>`), and fix something small in its worktree with `(cd <worktree> && ...)`, in parentheses so the session
   stays where it is. If the session does end up in a worktree, Claude Code's notice says not to `cd` to the repository
