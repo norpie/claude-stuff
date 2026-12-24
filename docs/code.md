@@ -566,8 +566,10 @@
     `Reply::{Waiting, Answered, Failed}`.
   - `src/nav.rs`: focus helpers over tuidom's components: `within`, `focus_in`, `focus_wrapped` (focus the
     component under a wrapper box). Vim keys on lists, tables and trees come from `ui::vim_list_keys`, a
-    `ListKeys` context the root provides. Each screen's component sits in a wrapper with its own `NodeRef`: a ref
-    shared by two `match` arms loses the new arm's node.
+    `ListKeys` context the root provides. A list, table or field that should have the keys as it mounts takes
+    tuidom's `autofocus`; a wrapper with its own `NodeRef` is for one focused later or read from outside (a ref
+    shared by two `match` arms loses the new arm's node). `steady` is a condition for an `if` or `match` whose
+    content can hold the focus.
   - `src/toasts.rs`: `Toasts` (`fail`, `info`), filled by `ToastsFill` under the root's `Toaster`; only for what
     happened elsewhere (a start that failed later, a made folder, nothing running). A failure of the action
     just taken shows next to it: the prompt box's `error`, the `New folder` input's `error`, the answer
@@ -581,7 +583,7 @@
   - `src/model_menu.rs`: pure; the model and effort menu (`m`, palette `Model and effort`, or `/model`, `/effort` in the box): `change` (what a pick sends), `model_rows`, `effort_rows`; `session_ui.rs` `open_models` and `ui.rs`'s two `CommandPalette`s show them.
   - `src/slash_menu.rs`: pure; the `/` menu: `query_of` (the text after `/` while it has no space) and
     `items_for(commands)` (each command as a `MenuItem`, `/name` with the first line of its description and its
-    origin as the hint). `Suggestions` (`Hints::Descriptions`, `max_width` the box's width, `menu_keys` in
+    origin as the hint). `Suggestions` (`SuggestionHints::Descriptions`, `max_width` the box's width, `menu_keys` in
     `session_ui.rs`: Up/Ctrl-p, Down/Ctrl-n, Enter/Tab, Esc) ranks them by label and description and cuts them.
   - `src/footer.rs`: pure, measured in cells (`unicode-width`, as tuidom lays text out); `fit_ranked(facts, ranks,
     room)`: a fact line fitted by rank, the worst cut or left out first (the session sidebar's); `with_priority`

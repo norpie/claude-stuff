@@ -122,7 +122,7 @@ Four scopes. A key is looked up from the narrowest scope out, and the first that
 
 **Typing.** In a text field (the prompt, Other's text, a filter, a form field) the plain keys type. There, the
 global and session keys are the same keys with alt held (`alt+n`, `alt+R`), and `ctrl+p` opens the palette;
-alt chords never edit an input in tuidom (`motion_for_key` and `input_edit` in `tuidom/src/document/input.rs`
+alt chords never edit an input in tuidom (`motion_for_key` and `edit_input` in `tuidom/src/document/input.rs`
 leave them alone), so they cannot clash with typing. Esc leaves a field (in the prompt's vim mode: insert to
 normal, then out, as today).
 
