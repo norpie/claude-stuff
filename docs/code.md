@@ -570,8 +570,7 @@
     component under a wrapper box). Vim keys on lists, tables and trees come from `ui::vim_list_keys`, a
     `ListKeys` context the root provides. A list, table or field that should have the keys as it mounts takes
     tuidom's `autofocus`; a wrapper with its own `NodeRef` is for one focused later or read from outside (a ref
-    shared by two `match` arms loses the new arm's node). `steady` is a condition for an `if` or `match` whose
-    content can hold the focus.
+    shared by two `match` arms loses the new arm's node).
   - `src/toasts.rs`: `Toasts` (`fail`, `info`), filled by `ToastsFill` under the root's `Toaster`; only for what
     happened elsewhere (a start that failed later, a made folder, nothing running). A failure of the action
     just taken shows next to it: the prompt box's `error`, the `New folder` input's `error`, the answer
