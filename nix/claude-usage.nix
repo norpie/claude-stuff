@@ -33,7 +33,7 @@ rustPlatform.buildRustPackage {
 
   src = import ./workspace-src.nix { inherit lib crates; };
 
-  cargoLock = import ./cargo-lock.nix;
+  cargoLock.lockFile = ../Cargo.lock;
 
   nativeBuildInputs = lib.optionals withApp [
     pkg-config

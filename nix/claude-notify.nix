@@ -15,7 +15,7 @@ rustPlatform.buildRustPackage {
     ];
   };
 
-  cargoLock = import ./cargo-lock.nix;
+  cargoLock.lockFile = ../Cargo.lock;
   # rusqlite's `bundled` feature still links -lsqlite3 under the nix build.
   buildInputs = [ sqlite ];
   cargoBuildFlags = [

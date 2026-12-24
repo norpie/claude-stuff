@@ -4983,7 +4983,8 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 [[package]]
 name = "tuidom"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=d50143ef621c01e7972320729bb55dcb5ee1f400#d50143ef621c01e7972320729bb55dcb5ee1f400"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6507879e63311750cc6ddb931816d7a64ecda7538331fb9f29573ffa5a8d985f"
 dependencies = [
  "crossterm",
  "dashmap",
@@ -5005,7 +5006,8 @@ dependencies = [
 [[package]]
 name = "tuidom-components"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=d50143ef621c01e7972320729bb55dcb5ee1f400#d50143ef621c01e7972320729bb55dcb5ee1f400"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e54012105d93f102725c3d2477b8bb32d06d6a31fa43428a26ce16a0d803d58"
 dependencies = [
  "async-trait",
  "pulldown-cmark",
@@ -5020,7 +5022,8 @@ dependencies = [
 [[package]]
 name = "tuidom-macros"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=d50143ef621c01e7972320729bb55dcb5ee1f400#d50143ef621c01e7972320729bb55dcb5ee1f400"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e72c69f8ec033892b65816b5d2a82844bf88948c0403f7769e3311eaeff5d565"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -5031,7 +5034,8 @@ dependencies = [
 [[package]]
 name = "tuidom-ui"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=d50143ef621c01e7972320729bb55dcb5ee1f400#d50143ef621c01e7972320729bb55dcb5ee1f400"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fed1f16726158cea93bc10b93b118f78f315d9adc58c32a32cfaf85b202ceeb"
 dependencies = [
  "tokio",
  "tracing",
@@ -5042,7 +5046,8 @@ dependencies = [
 [[package]]
 name = "tuidom-ui-macros"
 version = "0.1.0"
-source = "git+https://github.com/norpie/tuidom?rev=d50143ef621c01e7972320729bb55dcb5ee1f400#d50143ef621c01e7972320729bb55dcb5ee1f400"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb063243c3a8a13dad9d9742337384ff8f95b39e90024ad0480f83dfb0431cf8"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",

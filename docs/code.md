@@ -530,8 +530,8 @@
     a typed prompt stays at its queue row, a message's card moves to the delivered copy; a `<task-notification>`
     repeat is always dropped.
 - `crates/claude-tui/`: the terminal client (milestone `tui`), binary `claude-tui [--dir <hubs dir>]` with
-  `pair '<payload>' [--name]` and `hubs`; with no subcommand, the session screen (three columns). Built on tuidom (git dependency
-  pinned in the root `Cargo.toml`).
+  `pair '<payload>' [--name]` and `hubs`; with no subcommand, the session screen (three columns). Built on tuidom, from
+  crates.io.
   - `src/board.rs`: every paired hub's sessions folded from `client::Update`s (`Board::apply`), and the rows
     the screen shows (`rows`: sessions not ended, with state and running agents; `ended_count`), `groups`
     (`Group`s: the rows by project, in `order::by_activity`'s order), `hub_count`, `SessionRow::label`. `State::Agents`
@@ -770,8 +770,7 @@
     history page above keeping the top row, item heights against the model, and timing for 900 lines).
   - `.config/nextest.toml`: a `claude-tui` test that hangs is killed after two minutes.
 - `nix/`: the packages (`claude-usage.nix` builds both binaries, the app on Linux only and alone wrapped by
-  `wrapGAppsHook3`; `claude-notify.nix`; `claude-hub.nix`, the hub alone; `claude-tui.nix`; all four take
-  `cargoLock` from `cargo-lock.nix`, which holds the hash of the tuidom git dependencies, and their source from
+  `wrapGAppsHook3`; `claude-notify.nix`; `claude-hub.nix`, the hub alone; `claude-tui.nix`; all four take their source from
   `workspace-src.nix`: the root manifests and the crates the package lists, so a new path dependency, dev ones
   included, has to be added to that list), the home-manager modules
   (`home-manager.nix` for `services.claude-usage`, `home-manager-notify.nix` for `services.claude-notify`,
