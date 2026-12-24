@@ -1,7 +1,7 @@
 //! Vim keys and focus helpers over tuidom's components.
 
 use tuidom::{Document, NodeId};
-use tuidom_ui::NodeRef;
+use tuidom_ui::{NodeRef, Signal, effect, state, untracked};
 
 /// Whether `node` is `ancestor` or below it.
 pub fn within(doc: &Document, node: NodeId, ancestor: NodeId) -> bool {
@@ -47,13 +47,31 @@ pub fn focus_wrapped(wrapper: NodeRef) {
     }
 }
 
+/// A condition for an `if` or `match` in a view whose content can hold the focus.
+///
+/// tuidom (d50143e) reruns a block that reads a derived although the derived's value stayed the
+/// same, when another thread writes one of its sources while the block's read computes it for the
+/// first time. The block then builds its content anew and the focus in it is lost. A signal reruns
+/// its readers only on a new value.
+pub fn steady<T, F>(compute: F) -> Signal<T>
+where
+    T: PartialEq + Send + Sync + 'static,
+    F: Fn() -> T + Send + Sync + 'static,
+{
+    let value = state(untracked(&compute));
+    effect(move || value.set(compute()));
+    value
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use tuidom_ui::testing::Harness;
-    use tuidom_ui::{View, component, derived, state, view};
+    use tuidom_ui::{View, component, derived, view};
+
+    use super::*;
 
     static BUILDS: AtomicUsize = AtomicUsize::new(0);
 
@@ -93,5 +111,41 @@ mod tests {
         assert!(h.screen().contains("content"));
         assert!(!armed.load(Ordering::Relaxed), "the second write was made");
         assert_eq!(BUILDS.load(Ordering::Relaxed), 1);
+    }
+
+    static FIRST_BUILDS: AtomicUsize = AtomicUsize::new(0);
+
+    #[component]
+    fn FirstContent() -> View {
+        FIRST_BUILDS.fetch_add(1, Ordering::Relaxed);
+        view! { text("content".to_string()) }
+    }
+
+    #[test]
+    fn a_steady_condition_keeps_its_content_when_another_thread_writes_during_its_first_compute() {
+        let writes = Arc::new(AtomicUsize::new(0));
+        let mut h = {
+            let writes = writes.clone();
+            Harness::new(10, 2, move || {
+                let revision = state(0usize);
+                let label = derived(move || {
+                    let label = revision.get().to_string();
+                    let n = writes.fetch_add(1, Ordering::Relaxed) + 1;
+                    if n < 4 {
+                        std::thread::spawn(move || revision.set(n)).join().unwrap();
+                    }
+                    label
+                });
+                let shown = steady(move || !label.get().is_empty());
+                view! {
+                    if shown.get() {
+                        FirstContent {},
+                    }
+                }
+            })
+        };
+        assert!(h.screen().contains("content"));
+        assert!(writes.load(Ordering::Relaxed) >= 4, "the writes were made");
+        assert_eq!(FIRST_BUILDS.load(Ordering::Relaxed), 1);
     }
 }

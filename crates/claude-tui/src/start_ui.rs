@@ -1545,10 +1545,10 @@ impl Starter {
             let this = self.clone();
             derived(move || this.backend_labels())
         };
-        let with_backends = derived(move || !backend_names.get().is_empty());
+        let with_backends = nav::steady(move || !backend_names.get().is_empty());
         let with_agents = {
             let this = self.clone();
-            derived(move || this.takes_agents())
+            nav::steady(move || this.takes_agents())
         };
         let models = {
             let this = self.clone();
@@ -1566,7 +1566,7 @@ impl Starter {
         let model_sel = self.model_sel;
         let model_pick = self.model_pick;
         let width = self.width;
-        let models_fit = derived(move || bar_fits(&models.get(), modal_width(width.get())));
+        let models_fit = nav::steady(move || bar_fits(&models.get(), modal_width(width.get())));
         let agent_sel = self.agent_sel;
         view! {
             box {
@@ -1850,7 +1850,12 @@ fn list_area() -> Style {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
     use claude_hub::protocol::{FolderEntry, FolderListing};
+    use jiff::tz::TimeZone;
+    use tuidom_ui::testing::Harness;
+    use tuidom_ui::use_document;
 
     use super::*;
 
@@ -2050,5 +2055,53 @@ mod tests {
 
         let s = steps(&view(StartState::Failed, Some("bad_start"), false, false));
         assert_eq!(s[0].label, "The hub turned it down");
+    }
+
+    /// Fails without `nav::steady`, though not on every opening: the write has to land while the
+    /// form first computes a condition.
+    #[tokio::test]
+    async fn the_form_keeps_its_focus_while_a_hub_writes() {
+        let made = Arc::new(Mutex::new(None));
+        let out = Arc::clone(&made);
+        let mut h = Harness::new(100, 30, move || {
+            let sessions = SharedSessions::new(state(0u64));
+            let board = SharedBoard::new(state(0u64));
+            let links = Links::new(Vec::new());
+            let session = Session::new(
+                sessions.clone(),
+                board.clone(),
+                links.clone(),
+                Arc::new(TimeZone::UTC),
+                use_document(),
+            );
+            let starter = Starter::new(sessions, board, links, session, Toasts::new());
+            *out.lock().unwrap() = Some(starter.clone());
+            starter.view()
+        });
+        let starter = made.lock().unwrap().clone().unwrap();
+        let done = Arc::new(AtomicBool::new(false));
+        let writer = std::thread::spawn({
+            let (sessions, done) = (starter.sessions.clone(), done.clone());
+            move || {
+                while !done.load(Ordering::Relaxed) {
+                    sessions.change(|_| (true, ()));
+                }
+            }
+        });
+        let mut kept = 0;
+        for _ in 0..50 {
+            starter.begin_at("h", "/r", "", Stage::Form);
+            // A second read runs what was written while the form was mounting.
+            h.screen();
+            h.screen();
+            let form = starter.wrap_form.node().expect("the form is mounted");
+            let doc = h.document();
+            kept += usize::from(doc.focused().is_some_and(|n| nav::within(doc, n, form)));
+            starter.hide();
+            h.screen();
+        }
+        done.store(true, Ordering::Relaxed);
+        writer.join().unwrap();
+        assert_eq!(kept, 50);
     }
 }
