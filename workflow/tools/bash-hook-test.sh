@@ -120,7 +120,7 @@ silent build-no-lock 'workflow-lock --build nix develop -c cargo build' \
     'L=(workflow-lock --build nix develop -c); "${L[@]}" cargo test' 'nix build --dry-run .#x' 'nix build .#x --dry-run 2>&1 | tail' \
     'cargo nextest --version' 'nix develop -c cargo nextest show-config test-groups' 'cargo clippy --version' 'cargo test --help' \
     'nix build --no-link --print-out-paths nixpkgs#imagemagick' "nix build 'nixpkgs#jq'" 'P=$(nix build --no-link nixpkgs#jq | tail -1)' \
-    'nix build /nix/store/abc-x' 'nix build --expr "(import <nixpkgs> {}).jq.src"' 'nix flake show' \
+    'nix build /nix/store/abc-x' 'nix build --no-link .#pkgs.jq.src' 'nix build --expr "(import <nixpkgs> {}).jq.src"' 'nix flake show' \
     "scripts/gpu 120 nix develop -c sh -c 'cargo test -p engine'" '/work/repo/scripts/gpu 120 cargo test' 'ssh host cargo build' \
     '$WRAP cargo build' 'b() { workflow-lock --build "$@"; }; b cargo test' 'grep -rn cargo test docs' \
     'workflow-lock --need note20 cargo test'

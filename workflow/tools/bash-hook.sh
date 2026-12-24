@@ -354,7 +354,7 @@ function is_build(W, k, nw,   verb, here, other) {
     else if (W[k] ~ /^(-o|-j|--out-link|--profile|--max-jobs|--cores|--system|--store|--eval-store|--builders|--log-format|--inputs-from|--update-input)$/) k++
     else if (is_redirection(W[k])) { if (W[k] ~ /[<>]$/) k++ }
     else if (W[k] ~ /^-/) continue
-    else if (W[k] ~ /^([.#\/]|path:|self#|git[+]file:)/ && W[k] !~ /^\/nix\/store\//) here = 1
+    else if (W[k] ~ /^([.#\/]|path:|self#|git[+]file:)/ && W[k] !~ /^\/nix\/store\/|[.]src$/) here = 1
     else other = 1
   }
   return here || !other
