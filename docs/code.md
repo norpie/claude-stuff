@@ -794,7 +794,10 @@
   `lead-test.sh <workflow-lead> oom` checks by hand, with 64 MB scopes, that the lead outlives a child killed for memory; the
   nix build has no systemd to run it.
   `workflow-lock` (`lock.sh`) keeps its locks and holder files in `$XDG_RUNTIME_DIR/workflow-locks/` and takes resource names from `workflow/resources.toml`;
-  it stops a run and its child processes at a time limit (20 min for `--build`, 60 otherwise, `--limit` to change);
+  it stops a run and its child processes at a time limit (20 min for `--build`, 60 otherwise, `--limit` to change),
+  counted by the loop that waits for the command, without the time the machine is suspended. That loop sleeps in `read -t`
+  and calls `wait` only once the command's process is gone, because bash forgets a child whose end it collects in the
+  moment that a trapped signal interrupts `wait`;
   each run starts in a scope of its own (`workflow-run-<pid>-<ticks>.scope`, `workflow-load-...` for `--load`) with 32 GB of memory
   and no swap (`--memory-limit` to change), and is killed whole past it (`report_oom` says so); a run inside another lock stays in the
   outer scope, and without a user systemd there is no limit; `nix build` compiles in the nix daemon, outside it;
@@ -831,12 +834,14 @@
   `workflow-refuse-prompts` (`refuse-prompts.sh`, checked by `refuse-prompts-test.sh`) is the PermissionRequest hook
   that denies, under `bypassPermissions` only, a call that would wait at a permission prompt, says how to send it
   again, and logs it to the same file as rule `permission-prompt`.
-  `workflow-slots` (`slots.sh`, checked by `slots-test.sh`) counts the worker slots leads share across repos (cap 8).
+  `workflow-slots` (`slots.sh`, checked by `slots-test.sh`) counts the worker slots leads share across repos (cap 8);
+  `take` prints how many it got and how many the session now holds.
   `workflow-projects` (`projects.sh`, checked by `projects-test.sh`) lists the repos using the workflow and whether
   the orchestrator's note on each (in `~/.claude/orchestrator/`) is older than its `STATUS.md`.
   `workflow-overview` (`overview.sh`, checked by `overview-test.sh`) is what the orchestrator reads at a check-in. Each part
   runs as its own process under a time limit and writes facts (`fact`), which `--new` and `--seen` compare with those of the
   last `--seen`, kept in `$XDG_RUNTIME_DIR/workflow-overview/`; `--help` lists what counts as new.
+  The limits are named at the top of the script, those that depend on the machine (disk, memory) apart.
 - `scripts/check`: what `workflow-land` runs here: the lint and the tests, and the nix builds and flake checks, each
   only when a file it depends on has changed.
 - `claude-config/settings.json`: the global Claude Code settings, linked from `~/.claude/settings.json`.
