@@ -814,7 +814,7 @@
   or more after the last and while `some avg10` and `avg60` in `/proc/pressure/cpu` and `/proc/pressure/io` are under 60 (`pace_allows`), or, after
   10 min of waiting on that, 1 min after the last. While all four pressure figures are under 30 and fewer builds run than the faster
   starts go to (12 on jupiter), that spacing is dropped for up to 3 builds started within 10 s (`pressure_calm`). A run that queues
-  for the machine leaves its free builds in `machine.free`, which the hub is to order the waiting builds by.
+  for the machine leaves its free builds in `machine.free`, which the hub orders the waiting builds by (`free_builds` in `locks.rs`).
   A landing's builds queue under the number `land.sh` drew when the landing began (`WORKFLOW_LAND_PLACE`, `landing_number`), so each
   step goes before builds that queued after that; `--check` draws none. `launch` puts the nix cores and jobs (`cores = 6` and
   `max-jobs = 2` on jupiter) at the start of a `--build` run's `NIX_CONFIG`; the caller's own settings come after and win.
