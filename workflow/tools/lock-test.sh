@@ -380,7 +380,7 @@ EOF
     parent=workflow-lock-test-$$-${tmp##*.}.service
     systemd-run --user --collect --quiet --unit="$parent" --working-directory="$tmp" --setenv=PATH --setenv=HOME \
         --setenv=T --setenv=XDG_RUNTIME_DIR --setenv=WORKFLOW_RESOURCES --setenv=WORKFLOW_LOCK_PRESSURE_FILE --setenv=WORKFLOW_LOCK_IO_PRESSURE_FILE \
-        --setenv=WORKFLOW_LOCK_MEMORY_MB --setenv=WORKFLOW_LOCK_MEMINFO --setenv=WORKFLOW_LOCK_THREADS --"$(command -v bash)" "$lock" --build "$tmp/child"
+        --setenv=WORKFLOW_LOCK_MEMORY_MB --setenv=WORKFLOW_LOCK_MEMINFO --setenv=WORKFLOW_LOCK_THREADS -- "$(command -v bash)" "$lock" --build "$tmp/child"
     eventually "the command in the service runs" test -s "$tmp/child.pid"
     systemctl --user stop "$parent"
     parent=''
