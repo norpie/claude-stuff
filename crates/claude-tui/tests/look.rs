@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use claude_tui::{hubs, ui};
 use serde_json::{Value, json};
 use tuidom::event::KeyCode;
+use tuidom::headless::ScreenColor;
 use tuidom_ui::testing::Harness;
 
 const HEIGHT: u16 = 30;
@@ -747,15 +748,62 @@ fn check_centered(name: &str, screen: &str, texts: &[&str], from: usize, to: usi
     }
 }
 
-/// The renders of every view, written to `$LOOK_RENDERS/<nn-name>-<width>.txt` when it is set.
+/// The styles of a screen, a line per row: `first..end fg/bg flags` for each run of one style.
+fn styles(h: &mut Harness, width: u16, height: u16) -> String {
+    // `Harness::cell` settles the screen each time, which thousands of cells make slow.
+    h.screen();
+    let hex = |c: Option<ScreenColor>| {
+        c.map_or("-".to_string(), |c| {
+            format!("{:02x}{:02x}{:02x}", c.r, c.g, c.b)
+        })
+    };
+    let mut out = String::new();
+    for y in 0..i32::from(height) {
+        let mut runs: Vec<(i32, i32, String)> = Vec::new();
+        for x in 0..i32::from(width) {
+            let c = h.runtime().get_cell(x, y).unwrap();
+            let flags: String = [
+                (c.bold, 'b'),
+                (c.italic, 'i'),
+                (c.underline, 'u'),
+                (c.strikethrough, 's'),
+                (c.dim, 'd'),
+            ]
+            .into_iter()
+            .filter_map(|(on, flag)| on.then_some(flag))
+            .collect();
+            // The colour of a blank's text can't be seen.
+            let fg = if c.text.trim().is_empty() {
+                "_".to_string()
+            } else {
+                hex(c.fg)
+            };
+            let style = format!("{fg}/{} {flags}", hex(c.bg));
+            match runs.last_mut() {
+                Some((_, end, last)) if *last == style => *end = x + 1,
+                _ => runs.push((x, x + 1, style)),
+            }
+        }
+        let row: Vec<String> = runs
+            .iter()
+            .map(|(from, end, style)| format!("{from}..{end} {}", style.trim_end()))
+            .collect();
+        out.push_str(&format!("{y}: {}\n", row.join(" | ")));
+    }
+    out
+}
+
+/// The renders of every view, written to `$LOOK_RENDERS/<nn-name>-<width>.txt` when it is set, with
+/// the styles in a `.style` file beside each.
 struct Shots {
     dir: Option<std::path::PathBuf>,
     width: u16,
+    height: u16,
     taken: usize,
 }
 
 impl Shots {
-    fn new(width: u16) -> Shots {
+    fn new(width: u16, height: u16, first: usize) -> Shots {
         let dir = std::env::var_os("LOOK_RENDERS").map(std::path::PathBuf::from);
         if let Some(dir) = &dir {
             std::fs::create_dir_all(dir).unwrap();
@@ -763,23 +811,32 @@ impl Shots {
         Shots {
             dir,
             width,
-            taken: 0,
+            height,
+            taken: first,
         }
     }
 
     /// Waits for `needle`, lets the screen settle, and saves it as the next numbered render.
     async fn take(&mut self, h: &mut Harness, name: &str, needle: &str) {
+        let screen = self.save(h, name, needle).await;
+        check_rules(name, &screen, self.width);
+    }
+
+    /// `take` without the rules: markdown draws lines of its own.
+    async fn save(&mut self, h: &mut Harness, name: &str, needle: &str) -> String {
         wait_for(h, needle, true).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         let screen = h.screen();
         assert!(screen.contains(needle), "{name}:\n{screen}");
-        check_rules(name, &screen, self.width);
         self.taken += 1;
         eprintln!("{name} at {} columns:\n{screen}", self.width);
         if let Some(dir) = &self.dir {
             let file = format!("{:02}-{name}-{}.txt", self.taken, self.width);
-            std::fs::write(dir.join(file), format!("{screen}\n")).unwrap();
+            std::fs::write(dir.join(&file), format!("{screen}\n")).unwrap();
+            let styles = styles(h, self.width, self.height);
+            std::fs::write(dir.join(file.replace(".txt", ".style")), styles).unwrap();
         }
+        screen
     }
 }
 
@@ -836,6 +893,8 @@ async fn renders_at(width: u16, height: u16) {
     let (hub, transcript) = common::start_with_usage("testbox").await;
     hub.hello_runs_commands("poster", "/work/poster", "main")
         .await;
+    // The board orders idle sessions by their last hello's millisecond.
+    tokio::time::sleep(Duration::from_millis(20)).await;
     hub.hello_with_transcript("s1", repo.path().to_str().unwrap(), &transcript)
         .await;
     hub.say("s1", "u1", None, "user", "pick something").await;
@@ -866,7 +925,7 @@ async fn renders_at(width: u16, height: u16) {
     pair_with(dir.path(), &hub).await;
     let path = dir.path().to_path_buf();
     let mut h = Harness::new(width, height, move || ui::root(path));
-    let mut shots = Shots::new(width);
+    let mut shots = Shots::new(width, height, 0);
 
     shots.take(&mut h, "home", &name).await;
     let screen = h.screen();
@@ -1000,4 +1059,75 @@ async fn renders_at(width: u16, height: u16) {
 async fn renders_every_view() {
     renders_at(80, 30).await;
     renders_at(160, 45).await;
+}
+
+/// The parts of a session that `renders_at` leaves out: markdown, tools, agents, the `/` menu
+/// and a confirmation.
+async fn session_parts_at(width: u16, height: u16) {
+    let hub = common::start("testbox").await;
+    hub.hello_runs_commands("s1", "/work/alpha", "main").await;
+    hub.slash_commands(
+        "s1",
+        &[("ping", "Pings", false), ("claude-api", "Build apps", true)],
+    )
+    .await;
+    hub.say("s1", "u1", None, "user", "show me everything")
+        .await;
+    hub.say(
+        "s1",
+        "m1",
+        None,
+        "assistant",
+        "# A heading\n\nSome **bold**, *italic* and `code` with a [link](https://example.com).\n\n\
+         - one\n- two\n\n> quoted\n\n```rust\nfn main() {}\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |",
+    )
+    .await;
+    hub.events(
+        "s1",
+        json!([
+            {"type": "row", "uuid": "t1", "at_ms": 3, "role": "assistant", "door": "response",
+             "blocks": [{"type": "tool_use", "id": "c1", "name": "Bash",
+                         "input": {"command": "ls", "description": "Lists files"}}]},
+            {"type": "row", "uuid": "t2", "at_ms": 4, "role": "user", "door": "tool-result",
+             "blocks": [{"type": "tool_result", "tool_use_id": "c1", "is_error": false,
+                         "text": "a.txt"}]},
+            {"type": "agent", "id": "a1", "agent_type": "Explore",
+             "description": "busy one", "status": "running"},
+            {"type": "agent", "id": "a2", "agent_type": "Plan",
+             "description": "idle one", "status": "running"},
+            {"type": "agent", "id": "a3", "agent_type": "Read",
+             "description": "done fine", "status": "completed"},
+            {"type": "turn_start", "agent_id": "a1", "at_ms": 9},
+            {"type": "turn_start", "at_ms": 9}
+        ]),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    pair_with(dir.path(), &hub).await;
+    let path = dir.path().to_path_buf();
+    let mut h = Harness::new(width, height, move || ui::root(path));
+    let mut shots = Shots::new(width, height, 50);
+    wait_for(&mut h, "alpha", true).await;
+    h.press(KeyCode::Enter);
+    shots.save(&mut h, "transcript", "quoted").await;
+    h.type_text("i");
+    h.type_text("a draft");
+    shots.save(&mut h, "box-focused", "a draft").await;
+    for _ in 0.."a draft".len() {
+        h.press(KeyCode::Backspace);
+    }
+    h.type_text("/");
+    shots.save(&mut h, "slash-menu", "/claude-api").await;
+    for _ in 0..3 {
+        h.press(KeyCode::Esc);
+    }
+    h.type_text("E");
+    shots.save(&mut h, "confirm-end", "alpha").await;
+    h.press(KeyCode::Esc);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn renders_the_parts_of_a_session() {
+    session_parts_at(80, 30).await;
+    session_parts_at(160, 45).await;
 }
