@@ -13,6 +13,8 @@
     <string name="notify_channel_about">Notifications a session sends on purpose.</string>
     <string name="review_channel">Review queue</string>
     <string name="review_channel_about">Items from your sessions waiting for a look.</string>
+    <string name="downloads_channel">Downloads</string>
+    <string name="downloads_channel_about">Files you download from the review queue.</string>
     <string name="group_questions">%d questions</string>
     <string name="group_turns">%d turns ended</string>
     <string name="group_notify">%d messages from Claude</string>

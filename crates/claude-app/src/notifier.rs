@@ -5,6 +5,7 @@
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Runtime};
 
+use crate::downloads::Notice;
 use crate::keepalive::log;
 use crate::notifications::Change;
 
@@ -58,15 +59,23 @@ pub async fn open_url<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<(), S
     }
 }
 
+/// Draws a download's notification; the desktop has none.
+pub async fn download<R: Runtime>(app: &AppHandle<R>, notice: &Notice) {
+    #[cfg(target_os = "android")]
+    android::download(app, notice).await;
+    #[cfg(not(target_os = "android"))]
+    let _ = (app, notice);
+}
+
 /// Saves a file into the Downloads folder through MediaStore and, with `install`, opens it (an APK
-/// opens the installer). Android only.
+/// opens the installer). Returns the saved file's URI. Android only.
 pub async fn save<R: Runtime>(
     app: &AppHandle<R>,
     path: &std::path::Path,
     name: &str,
     mime: &str,
     install: bool,
-) -> Result<(), String> {
+) -> Result<String, String> {
     #[cfg(target_os = "android")]
     return android::save(app, path, name, mime, install).await;
     #[cfg(not(target_os = "android"))]
@@ -104,6 +113,7 @@ mod android {
     use tauri::{AppHandle, Manager, Runtime};
 
     use super::{Event, log};
+    use crate::downloads::Notice;
     use crate::hubs::{Choice, Hubs};
     use crate::notifications::Change;
 
@@ -201,13 +211,17 @@ mod android {
         name: &str,
         mime: &str,
         install: bool,
-    ) -> Result<(), String> {
+    ) -> Result<String, String> {
         let notifier = app
             .try_state::<Notifier<R>>()
             .ok_or("the notifier isn't running")?;
+        #[derive(serde::Deserialize)]
+        struct Saved {
+            uri: String,
+        }
         notifier
             .0
-            .run_mobile_plugin_async::<serde_json::Value>(
+            .run_mobile_plugin_async::<Saved>(
                 "save",
                 serde_json::json!({
                     "path": path.to_string_lossy(),
@@ -217,8 +231,21 @@ mod android {
                 }),
             )
             .await
-            .map(|_| ())
+            .map(|saved| saved.uri)
             .map_err(|e| e.to_string())
+    }
+
+    pub async fn download<R: Runtime>(app: &AppHandle<R>, notice: &Notice) {
+        let Some(notifier) = app.try_state::<Notifier<R>>() else {
+            return;
+        };
+        if let Err(e) = notifier
+            .0
+            .run_mobile_plugin_async::<()>("download", notice)
+            .await
+        {
+            log(&format!("notification download failed: {e}"));
+        }
     }
 
     pub async fn show<R: Runtime>(app: &AppHandle<R>, change: &Change) {

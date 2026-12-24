@@ -1,9 +1,11 @@
 package local.claude.app
 
+import android.app.DownloadManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -23,6 +25,20 @@ object Notices {
 
   /** The id of a group's summary; its tag is `group/<kind>`. */
   private const val SUMMARY_ID = 3
+
+  /** A download's, apart from [ID] so that [activeTags] and the summaries leave it alone. */
+  private const val DOWNLOAD_ID = 4
+  private const val ACTION_DISMISSED = "local.claude.app.DOWNLOAD_DISMISSED"
+  const val EXTRA_TAG = "tag"
+
+  /** A progress notification goes by itself this long after its last update, should the process die. */
+  private const val PROGRESS_TIMEOUT_MS = 60_000L
+
+  /**
+   * Set on an end: an update with no timeout can leave the progress one's alarm standing, which
+   * would take the finished notification down.
+   */
+  private const val END_TIMEOUT_MS = 365L * 24 * 60 * 60 * 1000
   const val ACTION_ANSWER = "local.claude.app.ANSWER"
   const val REPLY_KEY = "answer"
 
@@ -30,6 +46,7 @@ object Notices {
   private const val TURNS = "turns"
   private const val NOTIFY = "notify"
   private const val REVIEW = "review"
+  private const val DOWNLOADS = "downloads"
 
   fun createChannels(context: Context) {
     if (Build.VERSION.SDK_INT < 26) return
@@ -43,6 +60,90 @@ object Notices {
     channel(TURNS, R.string.turns_channel, R.string.turns_channel_about, NotificationManager.IMPORTANCE_DEFAULT)
     channel(NOTIFY, R.string.notify_channel, R.string.notify_channel_about, NotificationManager.IMPORTANCE_DEFAULT)
     channel(REVIEW, R.string.review_channel, R.string.review_channel_about, NotificationManager.IMPORTANCE_DEFAULT)
+    val downloads = NotificationChannel(
+      DOWNLOADS, context.getString(R.string.downloads_channel), NotificationManager.IMPORTANCE_LOW,
+    )
+    downloads.description = context.getString(R.string.downloads_channel_about)
+    downloads.setShowBadge(false)
+    manager.createNotificationChannel(downloads)
+  }
+
+  /** Tags of the downloads whose progress the user swiped away. */
+  private val dismissed = mutableSetOf<String>()
+
+  fun dismissDownload(tag: String) {
+    synchronized(dismissed) { dismissed.add(tag) }
+  }
+
+  /** Draws a download's notice: its progress, or how it ended. */
+  fun download(context: Context, notice: JSONObject) {
+    createChannels(context)
+    val tag = notice.getString("tag")
+    val state = notice.getString("state")
+    val progress = state == "progress"
+    synchronized(dismissed) {
+      if (!progress || notice.getBoolean("first")) dismissed.remove(tag)
+      else if (tag in dismissed) return
+    }
+    val link = notice.getString("link")
+    val builder = NotificationCompat.Builder(context, DOWNLOADS)
+      .setContentTitle(notice.getString("title"))
+      .setContentText(notice.getString("text"))
+      .setGroup("claude.downloads")
+      .setOnlyAlertOnce(true)
+      .setSilent(true)
+    if (progress) {
+      val known = !notice.isNull("percent")
+      val dismiss = Intent(ACTION_DISMISSED)
+        .setClass(context, DownloadDismissedReceiver::class.java)
+        .putExtra(EXTRA_TAG, tag)
+      builder
+        .setSmallIcon(android.R.drawable.stat_sys_download)
+        .setProgress(100, if (known) notice.getInt("percent") else 0, !known)
+        .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+        .setContentIntent(openIntent(context, tag, link))
+        .setDeleteIntent(
+          PendingIntent.getBroadcast(
+            context, code(tag, 0), dismiss, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+          )
+        )
+        .setTimeoutAfter(PROGRESS_TIMEOUT_MS)
+    } else {
+      val saved = state == "done" && !notice.isNull("uri")
+      builder
+        .setSmallIcon(
+          if (state == "done") android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error
+        )
+        .setStyle(NotificationCompat.BigTextStyle().bigText(notice.getString("text")))
+        .setAutoCancel(true)
+        .setContentIntent(
+          if (saved) fileIntent(context, tag, notice.getString("uri"), notice.getString("mime"))
+          else openIntent(context, tag, link)
+        )
+        .setTimeoutAfter(END_TIMEOUT_MS)
+    }
+    context.getSystemService(NotificationManager::class.java).notify(tag, DOWNLOAD_ID, builder.build())
+  }
+
+  /** Takes down the progress notifications an earlier process left. */
+  fun cancelDownloadProgress(context: Context) {
+    val manager = context.getSystemService(NotificationManager::class.java)
+    manager.activeNotifications
+      .filter { it.id == DOWNLOAD_ID && it.notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX) > 0 }
+      .forEach { manager.cancel(it.tag, DOWNLOAD_ID) }
+  }
+
+  /** Opens a saved file, or the Downloads list when no app opens its type. */
+  private fun fileIntent(context: Context, tag: String, uri: String, mime: String): PendingIntent {
+    var intent = Intent(Intent.ACTION_VIEW)
+      .setDataAndType(Uri.parse(uri), mime)
+      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (intent.resolveActivity(context.packageManager) == null) {
+      intent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return PendingIntent.getActivity(
+      context, code(tag, 1), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
   }
 
   fun post(context: Context, post: JSONObject) {
@@ -214,4 +315,11 @@ object Notices {
       .putExtra("hub_id", post.getString("hub_id"))
       .putExtra("session_id", post.getString("session_id"))
       .putExtra("question_id", post.getString("question_id"))
+}
+
+/** A swipe on a download's progress notification: its later updates are dropped. */
+class DownloadDismissedReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    Notices.dismissDownload(intent.getStringExtra(Notices.EXTRA_TAG) ?: return)
+  }
 }

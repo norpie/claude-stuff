@@ -2234,17 +2234,24 @@ async fn files_of_a_queue_item_are_fetched_in_chunks_and_cached() {
     wait_for(&hubs, "the item", |v| v.queue.unseen.len() == 1).await;
 
     let out = tempfile::tempdir().unwrap();
+    let told = std::sync::Mutex::new(Vec::new());
     let first = hubs
-        .queue_file(&hub_id, &item_id, 0, out.path())
+        .queue_file(&hub_id, &item_id, 0, out.path(), &|bytes| {
+            told.lock().unwrap().push(bytes);
+        })
         .await
         .unwrap();
+    let told = told.into_inner().unwrap();
+    assert!(told.len() > 1);
+    assert!(told.windows(2).all(|w| w[0] < w[1]));
+    assert_eq!(told.last(), Some(&(big.len() as u64)));
     assert_eq!(
         (first.name.as_str(), first.size),
         ("big.bin", big.len() as u64)
     );
     assert_eq!(std::fs::read(&first.path).unwrap(), big);
     let png = hubs
-        .queue_file(&hub_id, &item_id, 1, out.path())
+        .queue_file(&hub_id, &item_id, 1, out.path(), &|_| ())
         .await
         .unwrap();
     assert_eq!(png.media_type, "image/png");
@@ -2267,7 +2274,7 @@ async fn files_of_a_queue_item_are_fetched_in_chunks_and_cached() {
         .set_modified(SystemTime::now() - hour)
         .unwrap();
     let again = hubs
-        .queue_file(&hub_id, &item_id, 0, out.path())
+        .queue_file(&hub_id, &item_id, 0, out.path(), &|_| ())
         .await
         .unwrap();
     assert_eq!(again, first);
@@ -2276,17 +2283,17 @@ async fn files_of_a_queue_item_are_fetched_in_chunks_and_cached() {
     assert!(used.elapsed().unwrap_or_default() < hour / 2);
 
     assert!(
-        hubs.queue_file(&hub_id, &item_id, 2, out.path())
+        hubs.queue_file(&hub_id, &item_id, 2, out.path(), &|_| ())
             .await
             .is_err()
     );
     assert!(
-        hubs.queue_file(&hub_id, "nope", 0, out.path())
+        hubs.queue_file(&hub_id, "nope", 0, out.path(), &|_| ())
             .await
             .is_err()
     );
     assert!(
-        hubs.queue_file("nope", &item_id, 0, out.path())
+        hubs.queue_file("nope", &item_id, 0, out.path(), &|_| ())
             .await
             .is_err()
     );

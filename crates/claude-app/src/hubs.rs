@@ -1060,13 +1060,15 @@ impl Hubs {
 
     /// Fetches a queue item's file into `dest_dir/<file id>/<name>`, chunk after chunk. A file
     /// already there with the full size is returned as it is. `dest_dir` is kept within
-    /// `QUEUE_CACHE_MAX`, apart from the file just fetched.
+    /// `QUEUE_CACHE_MAX`, apart from the file just fetched. `progress` gets the bytes written so
+    /// far after each chunk.
     pub async fn queue_file(
         &self,
         hub_id: &str,
         item_id: &str,
         index: u32,
         dest_dir: &Path,
+        progress: &(dyn Fn(u64) + Sync),
     ) -> anyhow::Result<SavedFile> {
         use base64::Engine;
         let file = self.queue_file_info(hub_id, item_id, index)?;
@@ -1123,6 +1125,7 @@ impl Hubs {
                 }
                 std::io::Write::write_all(&mut out, &bytes).context("can't write the file")?;
                 offset += bytes.len() as u64;
+                progress(offset);
                 if offset >= file.size {
                     break;
                 }

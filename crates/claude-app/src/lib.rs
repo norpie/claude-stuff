@@ -4,6 +4,7 @@
 pub mod board;
 pub use claude_transcript::{commands, git, queue, usage};
 pub mod dictation;
+pub mod downloads;
 pub mod files;
 pub mod hubs;
 pub mod keepalive;
@@ -16,7 +17,7 @@ pub mod starts;
 pub use claude_transcript::{slash, transcript};
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use claude_hub::protocol::{
     Action, Answers, FolderCreated, FolderListing, GitCommitInfo, GitDiffRef, GitDiffSource,
@@ -25,6 +26,7 @@ use claude_hub::protocol::{
 };
 use tauri::{Emitter, Manager, State};
 
+use crate::downloads::{DownloadView, Downloads};
 use crate::hubs::{BoardView, Hubs, TranscriptKey};
 use crate::settings::Settings;
 
@@ -280,7 +282,7 @@ async fn queue_image(
         return Err("that image is too big to show".into());
     }
     let saved = hubs
-        .queue_file(&hub_id, &item_id, index, &queue_files_dir(&app)?)
+        .queue_file(&hub_id, &item_id, index, &queue_files_dir(&app)?, &|_| ())
         .await
         .map_err(|e| format!("{e:#}"))?;
     let bytes = std::fs::read(&saved.path).map_err(|e| e.to_string())?;
@@ -291,41 +293,110 @@ async fn queue_image(
     ))
 }
 
+const APK: &str = "application/vnd.android.package-archive";
+
+/// How often a running download is asked whether its notification is due.
+const NOTICE_TICK: Duration = Duration::from_millis(250);
+
+fn emit_download(app: &tauri::AppHandle, view: Option<DownloadView>) {
+    if let Some(view) = view {
+        let _ = app.emit("download", view);
+    }
+}
+
 /// Saves a file attached to a queue item to Downloads; an APK also opens the installer. Returns
-/// what the page should say. Its cached copy goes, unless the item shows it as an image.
+/// what the page should say. Its cached copy goes, unless the item shows it as an image. The
+/// page hears how far it is as `download` events, and Android shows a notification.
 #[tauri::command]
 async fn queue_download(
     app: tauri::AppHandle,
     hubs: State<'_, Arc<Hubs>>,
+    downloads: State<'_, Arc<Downloads>>,
     hub_id: String,
     item_id: String,
     index: u32,
 ) -> Result<String, String> {
-    const APK: &str = "application/vnd.android.package-archive";
-    let saved = hubs
-        .queue_file(&hub_id, &item_id, index, &queue_files_dir(&app)?)
-        .await
+    let file = hubs
+        .queue_file_info(&hub_id, &item_id, index)
         .map_err(|e| format!("{e:#}"))?;
-    let said = if cfg!(target_os = "android") {
+    let key = downloads::Key {
+        hub_id,
+        item_id,
+        file_id: file.id,
+    };
+    if !downloads.start(key.clone(), file.name, file.size, Instant::now()) {
+        return Err("that file is already downloading".into());
+    }
+    emit_download(&app, downloads.view(&key));
+
+    // Nothing here may return early: whatever `work` ends with has to reach `finish`.
+    let work = async {
+        let progress = |bytes| emit_download(&app, downloads.got(&key, bytes, Instant::now()));
+        let dir = queue_files_dir(&app)?;
+        let saved = hubs
+            .queue_file(&key.hub_id, &key.item_id, index, &dir, &progress)
+            .await
+            .map_err(|e| format!("{e:#}"))?;
+        emit_download(&app, downloads.saving(&key));
+        save_download(&app, &saved).await
+    };
+    tokio::pin!(work);
+    let mut tick = tokio::time::interval(NOTICE_TICK);
+    let result = loop {
+        tokio::select! {
+            result = &mut work => break result,
+            _ = tick.tick() => {
+                if let Some(notice) = downloads.notice(&key, Instant::now()) {
+                    notifier::download(&app, &notice).await;
+                }
+            }
+        }
+    };
+
+    let (result, uri) = match result {
+        Ok((said, uri)) => (Ok(said), uri),
+        Err(e) => (Err(e), None),
+    };
+    emit_download(&app, downloads.finish(&key, result.clone()));
+    if let Some(notice) = downloads.end_notice(&key, uri, &file.media_type) {
+        notifier::download(&app, &notice).await;
+    }
+    result
+}
+
+/// Puts a fetched file into Downloads; returns what the page should say and, on Android, the
+/// saved file's URI.
+async fn save_download(
+    app: &tauri::AppHandle,
+    saved: &hubs::SavedFile,
+) -> Result<(String, Option<String>), String> {
+    let done = if cfg!(target_os = "android") {
         let install = saved.media_type == APK;
-        notifier::save(&app, &saved.path, &saved.name, &saved.media_type, install).await?;
-        if install {
+        let uri = notifier::save(app, &saved.path, &saved.name, &saved.media_type, install).await?;
+        let said = if install {
             "Opening the installer".to_string()
         } else {
             format!("Saved to Downloads/{}", saved.name)
-        }
+        };
+        (said, Some(uri))
     } else {
         let dir = files::downloads_dir().ok_or("no Downloads folder")?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let target = files::unique_path(&dir, &saved.name);
         std::fs::copy(&saved.path, &target).map_err(|e| e.to_string())?;
-        format!("Saved to {}", target.display())
+        (format!("Saved to {}", target.display()), None)
     };
     let shown_inline = saved.media_type.starts_with("image/") && saved.size <= MAX_QUEUE_IMAGE;
     if !shown_inline && let Some(folder) = saved.path.parent() {
         let _ = std::fs::remove_dir_all(folder);
     }
-    Ok(said)
+    Ok(done)
+}
+
+/// Every download since the app started, for a page that has just loaded.
+#[tauri::command]
+fn downloads(downloads: State<'_, Arc<Downloads>>) -> Vec<DownloadView> {
+    downloads.views()
 }
 
 /// A page of the session's (or an agent's) repo log; `more` asks the next one of the open log.
@@ -498,6 +569,7 @@ pub fn run() {
         .plugin(dictation::init())
         .plugin(notifier::init())
         .manage(PendingLink::default())
+        .manage(Arc::new(Downloads::default()))
         .setup(|app| {
             // CLAUDE_APP_DATA_DIR keeps a desktop test run away from the real credentials.
             let data_dir = match std::env::var_os("CLAUDE_APP_DATA_DIR") {
@@ -606,6 +678,7 @@ pub fn run() {
             tool_image,
             queue_image,
             queue_download,
+            downloads,
             git_log,
             git_log_moved,
             git_commit,

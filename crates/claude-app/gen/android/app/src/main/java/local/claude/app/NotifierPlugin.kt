@@ -46,12 +46,19 @@ class NotifierPlugin(private val activity: Activity) : Plugin(activity) {
   fun setEventHandler(invoke: Invoke) {
     handler = invoke.parseArgs(EventHandlerArgs::class.java).handler
     Notices.createChannels(activity)
+    Notices.cancelDownloadProgress(activity)
     invoke.resolve()
   }
 
   @Command
   fun post(invoke: Invoke) {
     Notices.post(activity, invoke.getArgs())
+    invoke.resolve()
+  }
+
+  @Command
+  fun download(invoke: Invoke) {
+    Notices.download(activity, invoke.getArgs())
     invoke.resolve()
   }
 
