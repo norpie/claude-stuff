@@ -12,13 +12,13 @@ Usage: workflow-lock [options] <command> [args]
   --load         hold the machine alone, in a systemd scope stopped after 3 minutes
   --need <name>  hold a resource from ~/.claude/workflow/resources.toml; may be repeated and combined
   --first        go before everyone else waiting for the --need resources, and as a --build run also for the machine,
-                 whatever the CPU pressure; only for runs the user starts by hand or is waiting for
+                 whatever the pressure; only for runs the user starts by hand or is waiting for
   --limit <min>  stop the command and its children after this many minutes of holding the lock (1 to 240)
   --memory-limit <GB>  give the run this much memory instead of 32 GB (1 to 999)
 
 While builds run or wait, --quiet and --load runs let them go first until 20 minutes after the last such run
 ended; then all that wait run one after another, starting for at most 10 minutes before the builds go again.
-While 6 builds or more run, further ones start one at a time, and only while CPU pressure is low.
+While 6 builds or more run, further ones start one at a time, and only while CPU and I/O pressure are low.
 A run is stopped at its limit, 20 minutes for --build and 60 otherwise; one with --first and --need has none unless
 given one.
 A run and all its processes get 32 GB of memory, without swap, and one that passes it is killed.
@@ -168,7 +168,7 @@ if [[ $mode != load ]]; then
     ((limit_seconds == 0)) || limit_seconds=${WORKFLOW_LOCK_LIMIT_SECONDS:-$limit_seconds}
 fi
 
-# The periods, the pacing and the pressure file can be set for the tests.
+# The periods, the pacing and the pressure files can be set for the tests.
 batch_every=$((${WORKFLOW_LOCK_BATCH_EVERY:-1200} * 100))
 batch_length=$((${WORKFLOW_LOCK_BATCH_SECONDS:-600} * 100))
 pace_free=${WORKFLOW_LOCK_PACE_FREE:-6}
@@ -177,6 +177,7 @@ pace_pressure=${WORKFLOW_LOCK_PACE_PRESSURE:-60}
 pace_longest=$((${WORKFLOW_LOCK_PACE_LONGEST:-600} * 100))
 pace_late=$((${WORKFLOW_LOCK_PACE_LATE_SECONDS:-60} * 100))
 pressure_file=${WORKFLOW_LOCK_PRESSURE_FILE:-/proc/pressure/cpu}
+io_pressure_file=${WORKFLOW_LOCK_IO_PRESSURE_FILE:-/proc/pressure/io}
 
 describe_self() {
     local repo session common top
@@ -491,27 +492,35 @@ find_joining() {
     done
 }
 
-# The whole percent of the last 10 and 60 s in which some task waited for a CPU, or nothing if that can't be told.
-pressure10='' pressure60=''
+# The whole percent of the last 10 and 60 s in which some task waited for a CPU and for I/O, as text in `pressures`,
+# which is empty if neither can be told; `pressure_high` when one of them has reached the limit. For I/O too it is the
+# `some` figure: `full` falls to a few percent on a saturated disk as soon as other tasks compute.
+pressures='' pressure_high=''
 read_pressure() {
-    local line='' percent='([0-9]{1,3})(\.[0-9]+)?'
-    pressure10='' pressure60=''
-    { read -r line <"$pressure_file"; } 2>/dev/null || true
-    [[ $line =~ ^some\ avg10=$percent\ avg60=$percent(\ |$) ]] || return 0
-    pressure10=$((10#${BASH_REMATCH[1]})) pressure60=$((10#${BASH_REMATCH[3]}))
+    local what file line percent='([0-9]{1,3})(\.[0-9]+)?' last10 last60
+    pressures='' pressure_high=''
+    for what in CPU I/O; do
+        file=$pressure_file line=''
+        [[ $what == CPU ]] || file=$io_pressure_file
+        { read -r line <"$file"; } 2>/dev/null || true
+        [[ $line =~ ^some\ avg10=$percent\ avg60=$percent(\ |$) ]] || continue
+        last10=$((10#${BASH_REMATCH[1]})) last60=$((10#${BASH_REMATCH[3]}))
+        pressures+="${pressures:+ and }$what pressure ($last10% over 10 s, $last60% over 60 s)"
+        ((last10 < pace_pressure && last60 < pace_pressure)) || pressure_high=1
+    done
 }
 
 # Whether a build may start beside those that run: freely up to pace_free of them, beyond that only the first in
-# line, apart from the last start and while both pressure figures are low, as the 10 s one alone can fall for a minute
+# line, apart from the last start and while all pressure figures are low, as the 10 s ones alone can fall for a minute
 # on a loaded machine. One held for pace_longest goes despite the pressure.
 paced_since=''
 pace_allows() { # <builds running> <0-based place in line>
     (($2 >= pace_free - $1)) || return 0
     read_pressure
-    [[ -n $pressure10 ]] || return 0
+    [[ -n $pressures ]] || return 0
     [[ -n $paced_since ]] || paced_since=$now
     (($2 == 0)) || return 1
-    ((now - last_build >= pace_apart && pressure10 < pace_pressure && pressure60 < pace_pressure)) ||
+    { [[ -z $pressure_high ]] && ((now - last_build >= pace_apart)); } ||
         ((now - paced_since >= pace_longest && now - last_build >= pace_late))
 }
 
@@ -594,7 +603,7 @@ machine_state() {
             place=$((build_place + 1))
             reason=pace
             detail=" ($(ordinal "$place") build in line); $builds builds run, and more start one at a time"
-            detail+=" while CPU pressure ($pressure10% over 10 s, $pressure60% over 60 s) is under $pace_pressure%"
+            detail+=" while each figure of $pressures is under $pace_pressure%"
             return 0
         fi
         paced_since=''

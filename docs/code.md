@@ -791,7 +791,7 @@
   `take_machine` and `machine_state` decide the turns for the machine. While builds run or wait, `--quiet` and `--load` runs
   let them go first until 20 min after the last such run ended, then run back to back for up to 10 min of starts
   (`find_joining`: also those about to come from a resource's queue); beyond 6 running builds, the next in line starts 10 s
-  or more after the last and while `some avg10` and `avg60` in `/proc/pressure/cpu` are under 60 (`pace_allows`), or, after
+  or more after the last and while `some avg10` and `avg60` in `/proc/pressure/cpu` and `/proc/pressure/io` are under 60 (`pace_allows`), or, after
   10 min of waiting on that, 1 min after the last. A `--build --first` run goes before all of these, whatever the pressure, and waits only for
   a run that has the machine alone. The times are in `machine.state`; the `WORKFLOW_LOCK_*` variables change the figures for tests;
   `lock-test.sh` checks it and runs in the nix build, except for its `load` and `memory` parts, which need systemd and are run by hand. A change to the turns or

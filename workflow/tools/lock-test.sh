@@ -17,7 +17,7 @@ unset WORKFLOW_LOCKS RESOURCE_LOCKED CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_
     WORKFLOW_LOCK_PACE_SECONDS WORKFLOW_LOCK_PACE_PRESSURE WORKFLOW_LOCK_PACE_LONGEST WORKFLOW_LOCK_PACE_LATE_SECONDS \
     WORKFLOW_LOCK_MEMORY_MB
 # No pacing until a case asks for it: the machine's own pressure must not decide what starts.
-export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure
+export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure WORKFLOW_LOCK_IO_PRESSURE_FILE=$tmp/no-pressure
 mkdir "$tmp/run" "$tmp/home"
 printf '[%s]\ndescription = "x"\n' alpha beta >"$WORKFLOW_RESOURCES"
 cd "$tmp"
@@ -361,7 +361,7 @@ EOF
     rm -f "$tmp/child.pid"
     parent=workflow-lock-test-$$-${tmp##*.}.service
     systemd-run --user --collect --quiet --unit="$parent" --working-directory="$tmp" --setenv=PATH --setenv=HOME \
-        --setenv=T --setenv=XDG_RUNTIME_DIR --setenv=WORKFLOW_RESOURCES --setenv=WORKFLOW_LOCK_PRESSURE_FILE \
+        --setenv=T --setenv=XDG_RUNTIME_DIR --setenv=WORKFLOW_RESOURCES --setenv=WORKFLOW_LOCK_PRESSURE_FILE --setenv=WORKFLOW_LOCK_IO_PRESSURE_FILE \
         --setenv=WORKFLOW_LOCK_MEMORY_MB -- "$(command -v bash)" "$lock" --build "$tmp/child"
     eventually "the command in the service runs" test -s "$tmp/child.pid"
     systemctl --user stop "$parent"
@@ -954,9 +954,9 @@ rm -- "$state"
 exits 0 timeout 60 "$lock" --quiet true
 ok "a garbage or missing machine.state is read as no history"
 
-pressure() { # <avg10> [avg60]
+pressure() { # <avg10> [<avg60> [<file>]]
     echo "some avg10=$1 avg60=${2-$1} avg300=0.00 total=0" >"$tmp/pressure.new"
-    mv "$tmp/pressure.new" "$tmp/pressure"
+    mv "$tmp/pressure.new" "$tmp/${3-pressure}"
 }
 centiseconds() { # <file with an uptime>
     local up
@@ -990,7 +990,7 @@ sleep 6
 [[ $(tail -n +2 "$tmp/order" | sort | paste -sd ' ') == 'b1 b2 b3 b4 b5 b6' ]] ||
     fail "at high pressure these started: $(paste -sd ' ' "$tmp/order")"
 eventually "b7 says what it waits for" says b7 \
-    '(1st build in line); 6 builds run, and more start one at a time while CPU pressure (83% over 10 s, 83% over 60 s) is under 60%'
+    '(1st build in line); 6 builds run, and more start one at a time while each figure of CPU pressure (83% over 10 s, 83% over 60 s) is under 60%'
 says b10 'build in line)' || fail "b10 doesn't say its place"
 ok "of ten builds behind a quiet run, six start at high pressure"
 
@@ -1038,6 +1038,31 @@ running b7
 let_all_go b1 b2 b3 b4 b5 b6 b7
 ended b1 b2 b3 b4 b5 b6 b7
 ok "a build waits while either pressure figure is high"
+
+new_case
+export WORKFLOW_LOCK_IO_PRESSURE_FILE=$tmp/io-pressure
+pressure 5.00
+pressure 95.00 95.00 io-pressure
+for name in b1 b2 b3 b4 b5 b6; do
+    start "$name" --build
+    running "$name"
+done
+start b7 --build
+waits b7
+eventually "b7 names the I/O figures" says b7 \
+    'CPU pressure (5% over 10 s, 5% over 60 s) and I/O pressure (95% over 10 s, 95% over 60 s) is under 60%'
+pressure 20.00 75.00 io-pressure
+sleep 6
+! started b7 || fail "a seventh build started with the 60 s I/O figure high"
+rm -- "$tmp/pressure"
+sleep 6
+! started b7 || fail "a seventh build started at high I/O pressure without a CPU figure"
+pressure 20.00 30.00 io-pressure
+running b7
+let_all_go b1 b2 b3 b4 b5 b6 b7
+ended b1 b2 b3 b4 b5 b6 b7
+export WORKFLOW_LOCK_IO_PRESSURE_FILE=$tmp/no-pressure
+ok "a build waits while I/O pressure is high, whatever the CPU pressure"
 
 export WORKFLOW_LOCK_PACE_FREE=1 WORKFLOW_LOCK_PACE_LONGEST=3 WORKFLOW_LOCK_PACE_LATE_SECONDS=15
 new_case
