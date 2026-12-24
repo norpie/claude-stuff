@@ -259,6 +259,24 @@ async fn a_message_reaches_the_other_orchestrator_and_so_does_the_reply() {
 }
 
 #[tokio::test]
+async fn an_orchestrator_whose_shell_moved_still_gets_messages() {
+    let (a, b) = pair_of_hubs(timing(&["beta"]), timing(&[])).await;
+    b.hello(
+        "orch",
+        json!({"agent_type": "orchestrator", "peer": true, "cwd": "/notes",
+               "repo_root": "/notes", "start_dir": b.dir.path().join("orchestrator")}),
+    )
+    .await;
+    // Longer than a hub takes to tell its peers that the orchestrator is gone.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let command = deliver(&a, &b, "still there?").await;
+    assert_eq!(command["text"], wrapped("alpha", "still there?"));
+    let command = deliver(&b, &a, "yes").await;
+    assert_eq!(command["text"], wrapped("beta", "yes"));
+    stop(a, b).await;
+}
+
+#[tokio::test]
 async fn what_cannot_be_sent_or_delivered_says_why() {
     let mut beta = timing(&[]);
     beta.take_wait = Duration::from_millis(300);

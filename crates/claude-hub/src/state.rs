@@ -1028,6 +1028,16 @@ impl State {
                 .as_deref()
                 .is_some_and(|dir| within(Path::new(&start_dir), dir));
         info.role = orchestrator.then_some(SessionRole::Orchestrator);
+        // Its folder is in no repo, and the mod then names the one its shell is in.
+        let in_repo = info
+            .repo_root
+            .as_deref()
+            .is_some_and(|root| within(Path::new(&start_dir), Path::new(root)));
+        if orchestrator && !in_repo {
+            info.repo_root = Some(start_dir);
+            info.repo_remote = None;
+            info.branch = None;
+        }
         info.cleared_from = hello.cleared_from.or(info.cleared_from.take());
         info.last_hello_ms = now;
         info.hellos += 1;
@@ -2468,6 +2478,12 @@ mod tests {
         };
         st.hello(moved.clone(), 1);
         assert_eq!(st.session_info("o2").unwrap().role, marked);
+        let project = QueueProject::of(st.session_info("o2").unwrap());
+        assert_eq!(project.name, "orchestrator");
+        moved.repo_root = Some(tmp.path().join("notes").display().to_string());
+        moved.repo_remote = Some("git@h:u/notes.git".into());
+        st.hello(moved.clone(), 1);
+        assert_eq!(QueueProject::of(st.session_info("o2").unwrap()), project);
         std::mem::swap(&mut moved.cwd, moved.start_dir.as_mut().unwrap());
         st.hello(moved, 2);
         assert_eq!(st.session_info("o2").unwrap().role, None);
