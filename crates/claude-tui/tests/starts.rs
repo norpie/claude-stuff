@@ -328,6 +328,24 @@ async fn n_makes_the_folder_beside_the_selected_one_and_names_where() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_made_folder_is_selected_even_as_the_first_row() {
+    let (hub, _dir, mut h) = board(Duration::from_secs(60)).await;
+    browse(&mut h).await;
+    h.type_text("N");
+    wait_for(&mut h, "new folder in", true).await;
+    h.type_text("aaa");
+    h.press(KeyCode::Enter);
+    wait_for(&mut h, "new folder in", false).await;
+    // The line above the tree is the selected folder's path.
+    let path = hub.root.join("aaa").to_string_lossy().into_owned();
+    wait_for(&mut h, &path, true).await;
+    wait_for(&mut h, "aaa/", true).await;
+    h.type_text("s");
+    wait_for(&mut h, "Model", true).await;
+    wait_for(&mut h, &path, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn s_starts_in_the_selected_folder() {
     let (_hub, _dir, mut h) = board(Duration::from_secs(60)).await;
     browse(&mut h).await;

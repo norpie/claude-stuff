@@ -3104,6 +3104,37 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_image_stays_inside_the_pane() {
+        use tuidom_ui::testing::Harness;
+        let mut h = Harness::new(20, 6, || {
+            let data = tuidom::image::ImageData::from_rgba(2000, 20, vec![9; 2000 * 20 * 4]);
+            let data = Arc::new(data.unwrap());
+            let mut pane = Style::new();
+            pane.flex_direction(FlexDirection::Column);
+            pane.width(Length::Percent(100.0));
+            view! {
+                box {
+                    style: pane.clone(),
+                    box {
+                        style: image_wrap(6, false),
+                        { picture_view(data.clone(), 6, 2) },
+                    },
+                }
+            }
+        });
+        h.screen();
+        let doc = h.document().clone();
+        let image = doc
+            .snapshot()
+            .nodes
+            .into_iter()
+            .find(|n| matches!(n.kind, tuidom::NodeKindView::Image { .. }))
+            .unwrap();
+        let rect = doc.screen_rect(image.id).unwrap();
+        assert_eq!((rect.x, rect.width, rect.height), (2, 18, 6));
+    }
+
+    #[test]
     fn root_of_takes_the_longest_root_holding_the_folder() {
         let roots = [
             "/srv/a/".to_string(),

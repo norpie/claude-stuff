@@ -71,6 +71,21 @@ async fn pairing_a_second_hub_from_the_screen_shows_its_sessions_and_writes_its_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn closing_the_pairing_dialog_leaves_its_pairing_running() {
+    let (_first, dir, mut h) = two_hubs(120).await;
+    let second = common::start("beta").await;
+    h.type_text("Hp");
+    wait_for(&mut h, "Pair a hub", true).await;
+    h.type_text(&second.payload().await);
+    h.press(KeyCode::Enter);
+    h.press(KeyCode::Esc);
+    assert!(!h.screen().contains("Pair a hub"), "{}", h.screen());
+    assert_eq!(saved(dir.path()), 1, "paired before the dialog closed");
+    common::wait_toast(&mut h, "Paired with beta").await;
+    assert_eq!(saved(dir.path()), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_bad_payload_shows_its_error_in_the_modal() {
     let (_first, dir, mut h) = two_hubs(120).await;
     h.type_text("Hp");
