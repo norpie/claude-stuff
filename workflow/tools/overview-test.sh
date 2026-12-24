@@ -396,6 +396,75 @@ one_new "the remote is gone" "notes: the remote can't be reached"
 mv "$tmp/away" "$tmp/remote"
 "$overview" --seen >/dev/null
 
+# A quiet or load run that holds builds back.
+process 21 100 workflow-lock </dev/null
+process 22 100 workflow-lock </dev/null
+locks=$XDG_RUNTIME_DIR/workflow-locks
+waiting() { lock_record machine.lock.21.waiter 21 '--build nix develop -c cargo build' "$1"; } # <minutes>
+quiet() { # <minutes>
+    lock_record machine.gate.20.holder 20 '--quiet bench' "$1"
+    lock_record machine.lock.20.holder 20 '--quiet bench' "$1"
+}
+machine 20 80 7 90
+waiting 4
+quiet 3
+silent "a quiet run of 3 minutes"
+quiet 4
+waiting 1
+silent "a build held back for 1 minute"
+waiting 3
+silent "a build held back for 3 minutes"
+rm "$locks/machine.lock.21.waiter"
+silent "a quiet run that no build waits for"
+waiting 4
+got=$("$overview")
+has "a run with both records" "$got" '^locks: 0 builds and 1 quiet or load runs hold the machine, 1 waiting$'
+[[ $(grep -c ' quiet: ' <<<"$got") == 1 ]] || fail "the gate record is listed: $got"
+one_new "a quiet run holds builds back" 'builds: media \(abc\): bench has held 1 waiting builds back for 4m$'
+rm "$locks/machine.lock.20.holder" "$locks/machine.gate.20.holder"
+silent "the quiet run ended"
+lock_record machine.gate.22.holder 22 '--load stress' 10
+has "a drain isn't a holder" "$("$overview")" '^locks: 0 builds and 0 quiet or load runs hold the machine, 1 waiting$'
+one_new "a drain holds builds back" 'builds: media \(abc\): stress has held 1 waiting builds back for 4m$'
+rm "$locks/machine.gate.22.holder"
+lock_record machine.gate.20.holder 20 '--quiet other' 4
+lock_record machine.lock.20.holder 20 '--quiet other' 1
+one_new "the older of a run's two records" 'builds: media \(abc\): other has held 1 waiting builds back for 4m$'
+rm "$locks"/machine.*
+silent "no runs and no builds"
+ok "builds held back"
+
+# Builds waiting beside idle cores.
+machine 24 80 7 90
+waiting 6
+silent "a build waiting with the cores busy"
+machine 20 80 7 90
+waiting 5
+silent "a build waiting 5 minutes"
+rm "$locks/machine.lock.21.waiter"
+lock_record need-gpu.lock.21.waiter 21 '--build --need=gpu x' 6
+lock_record machine.lock.22.waiter 22 '--quiet bench' 6
+silent "waits that aren't a build's for the machine"
+rm "$locks"/*.waiter
+waiting 6
+one_new "builds waiting beside idle cores" 'builds: 1 waiting, the longest 6m, with a load of 20.50 on 24 cores$'
+machine 29 80 7 90
+waiting 4
+silent "still waiting, in the calm band"
+"$overview" --seen >/dev/null
+silent "still waiting, at a second look"
+waiting 3
+one_new "the wait is down" 'builds: none waits long beside idle cores any more$'
+waiting 4
+silent "4 minutes after that"
+machine 20 80 7 90
+waiting 6
+one_new "waiting long again" 'builds: 1 waiting, the longest 6m'
+machine 30 80 7 90
+one_new "the load is up" 'builds: none waits long beside idle cores any more$'
+rm "$locks/machine.lock.21.waiter"
+ok "builds waiting beside idle cores"
+
 # A part that can't be read says so, and the others still print.
 mv "$tmp/answers/slots" "$tmp/slots-away"
 one_new "slots can't be read" "slots: can't be read"

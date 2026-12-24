@@ -23,6 +23,8 @@ memory or disk crossing a limit, either way (I/O pressure at 60% over 5 min; fre
 over 10 GB less disk; syncthing starting or stopping; commits on the notes repo's remote that aren't here, or here
 and unpushed for 45 minutes; a weekly limit passing 85, 95 or 100% or resetting; a part that can't be read; and 45
 minutes without a --seen. Landings are only listed.
+New too: builds that have waited over 5 min while the 1-minute load is under the core count, which lasts while the wait
+is over 3 min and the load under 1.25 times the cores; and a quiet or load run that has held builds back over 3 min.
 With under 10 GB of memory available, the largest process is named, with its folder and Claude session.
 
 It changes nothing it looks at. The record is in $XDG_RUNTIME_DIR/workflow-overview.
@@ -44,6 +46,13 @@ part_seconds=${WORKFLOW_OVERVIEW_PART_SECONDS:-20}
 longest_silence=45
 idle_minutes=20
 queue_minutes=45
+# A quiet or load run holding builds back this long.
+held_back_minutes=3
+# Builds waiting beside idle cores: from stuck_minutes under one load per core, until the wait is down to
+# stuck_calm_minutes or the load up to stuck_calm_load percent of the cores.
+stuck_minutes=5
+stuck_calm_minutes=3
+stuck_calm_load=125
 landing_minutes=45
 unpushed_minutes=45
 # These depend on the machine.
@@ -213,7 +222,9 @@ short_command() {
 
 part_locks() {
     local file f pid what lines=() queued=() builds=0 alone=0 age line key ticks up
-    for file in "$locks"/*.lock.*.holder "$locks"/*.waiter; do
+    local oldest_build=0 waiting_builds=0
+    local -A alone_age=() alone_run=()
+    for file in "$locks"/*.lock.*.holder "$locks"/machine.gate.*.holder "$locks"/*.waiter; do
         { mapfile -t f <"$file"; } 2>/dev/null || continue
         ((${#f[@]} >= 6)) && [[ $(start_ticks "${f[0]}") == "${f[1]}" ]] || continue
         age=$((now - $(stat -c %Y "$file" 2>/dev/null || echo "$now")))
@@ -226,6 +237,18 @@ part_locks() {
                 --load\ *) what=load ;;
                 *) what=build ;;
             esac
+        fi
+        # A run draining the machine has a record at the gate, and one that has the machine may have both.
+        if [[ ($file == */machine.gate.* || $what == quiet || $what == load) && $file != *.waiter ]]; then
+            if [[ ${f[5]} == --quiet\ * || ${f[5]} == --load\ * ]]; then
+                key=${f[0]}.${f[1]}
+                ((age <= ${alone_age[$key]:--1})) || alone_age[$key]=$age
+                alone_run[$key]="${f[2]/worktree agent-/}: $(short_command "${f[5]}")"
+            fi
+            [[ $file != */machine.gate.* ]] || continue
+        elif [[ $file == *.waiter && $what == build ]]; then
+            waiting_builds=$((waiting_builds + 1))
+            ((age <= oldest_build)) || oldest_build=$age
         fi
         line="$(printf '%06d' "$age")  $(ago "$age") $what: ${f[2]/worktree agent-/}: $(short_command "${f[5]}")"
         if [[ $file == *.waiter ]]; then
@@ -241,6 +264,25 @@ part_locks() {
     echo "locks: $builds builds and $alone quiet or load runs hold the machine, ${#queued[@]} waiting"
     print_oldest "" 8 "${lines[@]}"
     print_oldest "waiting " 4 "${queued[@]}"
+
+    for key in "${!alone_age[@]}"; do
+        age=${alone_age[$key]}
+        ((age <= oldest_build)) || age=$oldest_build
+        ((age <= held_back_minutes * 60)) || fact alarm "held-back.$key" 1 \
+            "builds: ${alone_run[$key]} has held $waiting_builds waiting builds back for $(ago "$age")"
+    done
+
+    local cores one load
+    cores=$(nproc)
+    read -r one _ <"$proc/loadavg"
+    load=$((10#${one/./}))
+    if ((oldest_build > stuck_minutes * 60 && load < cores * 100)) ||
+        { [[ $(seen_value stuck-builds) == over ]] &&
+            ((oldest_build > stuck_calm_minutes * 60 && load < cores * stuck_calm_load)); }; then
+        fact state stuck-builds over \
+            "builds: $waiting_builds waiting, the longest $(ago "$oldest_build"), with a load of $one on $cores cores" \
+            "builds: none waits long beside idle cores any more"
+    fi
 
     for file in "$locks"/land.*.run; do
         { mapfile -t f <"$file"; } 2>/dev/null || continue
