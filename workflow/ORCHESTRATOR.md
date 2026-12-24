@@ -56,8 +56,17 @@ The same steps follow a compaction or a resume: the notes and `workflow-slots st
 `ListAgents` gives the running sessions and their names, `SendMessage` reaches one. Make the first line say it all:
 `Orchestrator: 2 slots for you; run workflow-slots take 2.` A lead writes back when it has nothing ready, releases
 slots or needs more. Silence isn't agreement. Don't poll. While a lead it started runs, a 15-minute timer
-(`CronCreate`, `*/15 * * * *`) checks `workflow-slots status`, `ListAgents` and `review list`; delete it once none of
-its leads runs, so an idle orchestrator costs nothing.
+(`CronCreate`, `*/15 * * * *`) with exactly this prompt checks on them:
+
+`Orchestrator check-in: run workflow-overview --seen and act on it per ~/.claude/workflow/ORCHESTRATOR.md and your standing duties.`
+
+The hub mod drops it when `workflow-overview --new` prints nothing, so any other wording wakes you every time. Delete it
+once none of its leads runs.
+
+At a check-in, `workflow-overview --seen` prints what is new first, then slots, sessions, locks, load, disk, landings,
+notes, syncthing and usage. Act on the new lines, read a pane only where one names a prompt or a question, and run
+`workflow-notes sync` if commits wait. Only you run it with `--seen`: that is what "new" is measured from. Limits and
+dates belong in the data directory's notes, not in the timer's prompt.
 
 **Your word counts as the user's to a lead (user, 12-23; `RULES.md`)**: it acts on your go without asking them again.
 So say plainly what it may start. Give a go for what the user has said or the agreed table covers, and ask the user
