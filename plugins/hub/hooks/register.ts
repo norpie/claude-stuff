@@ -7,7 +7,7 @@ import type { Running, Task, Windows } from '../types'
 
 type Any = any
 
-const MOD_VERSION = '0.22.0'
+const MOD_VERSION = '0.23.0'
 const QUEUE_MAX = 2000
 const BATCH_MAX = 200
 const FLUSH_DELAY_MS = 100
@@ -72,8 +72,15 @@ const TERMINAL_ONLY = new Set(['diff'])
 const WINDOWS = { plugin: 'hub', key: 'windows' } as const
 const RUNNING = { plugin: 'hub', key: 'running' } as const
 const CRON_WATCH_MS = 10_000
-// The prompt of the leads' check-in timer (workflow/LEAD.md).
-const CHECKIN_PROMPT = 'Check-in: check on the running agents per ~/.claude/workflow/LEAD.md.'
+// The prompts of the check-in timers, a lead's (workflow/LEAD.md) and the orchestrator's, each with the command
+// that prints nothing when there is nothing to look at.
+const CHECKINS = new Map([
+  ['Check-in: check on the running agents per ~/.claude/workflow/LEAD.md.', ['workflow-checkin']],
+  [
+    'Orchestrator check-in: run workflow-overview --seen and act on it per ~/.claude/workflow/ORCHESTRATOR.md and your standing duties.',
+    ['workflow-overview', '--new'],
+  ],
+])
 // The next timer comes up to 22 minutes after a dropped one and the prompt cache lapses after about 54,
 // so a check-in this long after the last turn is let through.
 const CHECKIN_SKIP_MS = 30 * 60 * 1000
@@ -622,7 +629,7 @@ async function foreignCopy($: EngineInterface, from: string): Promise<string | u
 }
 
 // Why a check-in from the timer can be dropped; undefined lets it through.
-async function idleCheckin($: EngineInterface): Promise<string | undefined> {
+async function idleCheckin($: EngineInterface, command: string[]): Promise<string | undefined> {
   const last = S.lastEnd
   if (!last) return undefined
   const now = await $.clock.now()
@@ -642,7 +649,7 @@ async function idleCheckin($: EngineInterface): Promise<string | undefined> {
   if (!last.answered) return undefined
   const root = await $.session.root()
   if (!root) return undefined
-  const found = await $.process.run(['workflow-checkin'], { cwd: root, timeoutMs: 30_000 })
+  const found = await $.process.run(command, { cwd: root, timeoutMs: 30_000 })
   const silent = found.exitCode === 0 && !found.stdout.trim() && !found.stderr.trim()
   return silent ? 'check-in skipped: nothing found' : undefined
 }
@@ -1732,9 +1739,9 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     const ev = e as Any
-    const timer = ev.text === CHECKIN_PROMPT && ev.origin?.kind === 'scheduled-trigger'
-    if (!timer || ev.turnId !== undefined || ev.command || ev.attachments) return next(e)
-    const reason = await attempt(() => idleCheckin($))
+    const command = ev.origin?.kind === 'scheduled-trigger' ? CHECKINS.get(ev.text) : undefined
+    if (!command || ev.turnId !== undefined || ev.command || ev.attachments) return next(e)
+    const reason = await attempt(() => idleCheckin($, command))
     return reason ? { drop: reason } : next(e)
   })
 

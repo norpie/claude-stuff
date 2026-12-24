@@ -125,6 +125,8 @@ for (const broken of ['session.root', 'vcs.detect'] as const) {
 }
 
 const CHECKIN = 'Check-in: check on the running agents per ~/.claude/workflow/LEAD.md.'
+const ORCHESTRATOR_CHECKIN =
+  'Orchestrator check-in: run workflow-overview --seen and act on it per ~/.claude/workflow/ORCHESTRATOR.md and your standing duties.'
 const MIN = 60_000
 const NOW = 1_700_000_000_000
 const SILENT = { exitCode: 0, stdout: '', stderr: '' }
@@ -150,7 +152,7 @@ function lead($: Any, on: Any) {
       $.turn.complete({ turnId: 't', reason: 'answer', answer: '', durationMs: 1, isAborted: false, ...more }),
     submit: (more: Any = {}) =>
       $.prompt.submit({ text: CHECKIN, origin: { kind: 'scheduled-trigger' }, wait: false, ...more }),
-    scripts: () => at.runs.filter((r) => r.argv[0] === 'workflow-checkin'),
+    scripts: () => at.runs.filter((r) => r.argv[0].startsWith('workflow-')),
   }
   mock.env(on, {})
   mock.store(on)
@@ -172,8 +174,8 @@ function lead($: Any, on: Any) {
   return at
 }
 
-async function dropped(at: Any, reason: string | RegExp = 'check-in skipped: nothing found') {
-  const result: Any = await at.submit()
+async function dropped(at: Any, reason: string | RegExp = 'check-in skipped: nothing found', more: Any = {}) {
+  const result: Any = await at.submit(more)
   if (typeof reason === 'string') expect(result.drop).toEqual(reason)
   else expect(result.drop).toMatch(reason)
   expect(at.entered).toEqual([])
@@ -214,6 +216,48 @@ for (const [name, change] of [
     Object.assign(at, change)
     await at.turn()
     await through(at)
+  })
+}
+
+test("the orchestrator's check-in is dropped when nothing is new, asked in its folder", async ($, on) => {
+  const at = lead($, on)
+  at.root = '/data/orchestrator'
+  await at.turn()
+  await dropped(at, undefined, { text: ORCHESTRATOR_CHECKIN })
+  expect(at.scripts().map((r: Any) => r.argv)).toEqual([['workflow-overview', '--new']])
+  expect(at.scripts()[0].init.cwd).toBe('/data/orchestrator')
+})
+
+for (const [name, script] of [
+  ['something is new', { ...SILENT, stdout: 'disk: 140 GB free\n' }],
+  ['the script fails', { ...SILENT, exitCode: 1 }],
+  ['the script is missing', new Error('ENOENT')],
+] as const) {
+  test(`the orchestrator's check-in is let through when ${name}`, async ($, on) => {
+    const at = lead($, on)
+    at.script = script
+    await at.turn()
+    await through(at, { text: ORCHESTRATOR_CHECKIN })
+  })
+}
+
+test("the orchestrator's check-in is let through 30 minutes after its last turn", async ($, on) => {
+  const at = lead($, on)
+  await at.turn()
+  await at.clock.advance(30 * MIN)
+  await through(at, { text: ORCHESTRATOR_CHECKIN })
+  expect(at.scripts()).toEqual([])
+})
+
+for (const [name, more] of [
+  ['typed', { origin: { kind: 'composer' } }],
+  ['in other words from the timer', { text: `${ORCHESTRATOR_CHECKIN} Now.` }],
+] as const) {
+  test(`the orchestrator's check-in ${name} is never dropped`, async ($, on) => {
+    const at = lead($, on)
+    await at.turn()
+    await through(at, { text: ORCHESTRATOR_CHECKIN, ...more })
+    expect(at.runs).toEqual([])
   })
 }
 

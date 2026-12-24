@@ -104,6 +104,7 @@
   Mod 0.22.0: drops the check-in timer's prompt (`CHECKINS`, `prompt.submit`, `idleCheckin`) when
   `workflow-checkin` prints nothing, or while the usage limit that ended the last turn hasn't reset (read from the
   transcript's last reply, `lastReply`); it lets it through 30 minutes after the last turn and on any doubt.
+  Mod 0.23.0: the same for the orchestrator's timer, whose exact prompt goes with `workflow-overview --new`.
 - `plugins/self-compact/`: the self-compact mod (`hooks/register.ts`), listed by `.claude-plugin/marketplace.json`: the `compact` tool, the `context` tool (the caller's tokens, window and compaction point; a subagent's from `$.agent.list()`, its point worked out by `agentWindow` from the windows set at the session's start, kept in `$.state`), the `rename` tool (`/rename` at the turn's end, kept over an interruption), and the main session's nudge to compact past `NUDGE_AT` (150k, then every 50k), appended at `turn.complete`. A hooks module must not pass `$` to a nested function or call `$.env.get` with a non-literal name, or Claude Code silently skips it.
   as marketplace `claude-stuff`.
 - `crates/claude-hub/`: the session hub (milestone `hub`), binary `claude-hub` with `serve`, `pair`, `clients` and `watch`.
