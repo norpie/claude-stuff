@@ -18,7 +18,8 @@ Usage: workflow-lock [options] <command> [args]
 
 While builds run or wait, --quiet and --load runs let them go first until 20 minutes after the last such run
 ended; then all that wait run one after another, starting for at most 10 minutes before the builds go again.
-While 6 builds or more run, further ones start one at a time, and only while CPU and I/O pressure are low.
+While 6 builds or more run, further ones start one at a time, and only while CPU and I/O pressure are low; while
+both are very low and fewer than 12 builds run, up to 3 may start within 10 s.
 A build of a workflow-land landing's check queues where the landing started, before builds that came later.
 A run is stopped at its limit, 20 minutes for --build and 60 otherwise; one with --first and --need has none unless
 given one.
@@ -177,6 +178,10 @@ pace_apart=$((${WORKFLOW_LOCK_PACE_SECONDS:-10} * 100))
 pace_pressure=${WORKFLOW_LOCK_PACE_PRESSURE:-60}
 pace_longest=$((${WORKFLOW_LOCK_PACE_LONGEST:-600} * 100))
 pace_late=$((${WORKFLOW_LOCK_PACE_LATE_SECONDS:-60} * 100))
+# Pressure shows a new build only after 20 to 30 s, so the number running is what bounds a burst.
+pace_burst=${WORKFLOW_LOCK_PACE_BURST:-3}
+pace_calm=${WORKFLOW_LOCK_PACE_CALM:-30}
+pace_burst_builds=${WORKFLOW_LOCK_PACE_BURST_BUILDS:-12}
 pressure_file=${WORKFLOW_LOCK_PRESSURE_FILE:-/proc/pressure/cpu}
 io_pressure_file=${WORKFLOW_LOCK_IO_PRESSURE_FILE:-/proc/pressure/io}
 
@@ -515,12 +520,13 @@ find_joining() {
 }
 
 # The whole percent of the last 10 and 60 s in which some task waited for a CPU and for I/O, as text in `pressures`,
-# which is empty if neither can be told; `pressure_high` when one of them has reached the limit. For I/O too it is the
-# `some` figure: `full` falls to a few percent on a saturated disk as soon as other tasks compute.
-pressures='' pressure_high=''
+# which is empty if neither can be told; `pressure_high` when one of them has reached the limit, `pressure_calm` when
+# both can be told and are under pace_calm. For I/O too it is the `some` figure: `full` falls to a few percent on a
+# saturated disk as soon as other tasks compute.
+pressures='' pressure_high='' pressure_calm=''
 read_pressure() {
-    local what file line percent='([0-9]{1,3})(\.[0-9]+)?' last10 last60
-    pressures='' pressure_high=''
+    local what file line percent='([0-9]{1,3})(\.[0-9]+)?' last10 last60 calm=0
+    pressures='' pressure_high='' pressure_calm=''
     for what in CPU I/O; do
         file=$pressure_file line=''
         [[ $what == CPU ]] || file=$io_pressure_file
@@ -529,20 +535,24 @@ read_pressure() {
         last10=$((10#${BASH_REMATCH[1]})) last60=$((10#${BASH_REMATCH[3]}))
         pressures+="${pressures:+ and }$what pressure ($last10% over 10 s, $last60% over 60 s)"
         ((last10 < pace_pressure && last60 < pace_pressure)) || pressure_high=1
+        ((last10 >= pace_calm || last60 >= pace_calm)) || calm=$((calm + 1))
     done
+    ((calm < 2)) || pressure_calm=1
 }
 
 # Whether a build may start beside those that run: freely up to pace_free of them, beyond that only the first in
 # line, apart from the last start and while all pressure figures are low, as the 10 s ones alone can fall for a minute
-# on a loaded machine. One held for pace_longest goes despite the pressure.
+# on a loaded machine. While the pressure is calm, the first in line needn't keep apart until pace_burst have started
+# within pace_apart. One held for pace_longest goes despite the pressure.
 paced_since=''
-pace_allows() { # <builds running> <0-based place in line>
+pace_allows() { # <builds running> <0-based place in line> <of those running, started within pace_apart>
     (($2 >= pace_free - $1)) || return 0
     read_pressure
     [[ -n $pressures ]] || return 0
     [[ -n $paced_since ]] || paced_since=$now
     (($2 == 0)) || return 1
     { [[ -z $pressure_high ]] && ((now - last_build >= pace_apart)); } ||
+        { [[ -n $pressure_calm ]] && (($1 < pace_burst_builds && $3 < pace_burst)); } ||
         ((now - paced_since >= pace_longest && now - last_build >= pace_late))
 }
 
@@ -551,7 +561,7 @@ pace_allows() { # <builds running> <0-based place in line>
 open='' reason='' detail='' place=0
 machine_state() {
     local i file fields due='' alone_held='' builds=0 builds_waiting=0 first_alone='' mine='' alone_ahead=0
-    local alone_waiting=0 entry pids=' ' build_place=0 first_build=''
+    local alone_waiting=0 entry pids=' ' build_place=0 first_build='' recent=0 since
     can_go='' next_ticket='' open='' reason='' detail='' place=0
     read_state
     if ((batch_start > 0 && now - batch_start < batch_length)); then open=1; fi
@@ -580,11 +590,14 @@ machine_state() {
         fi
     done
     [[ -n $mine ]] || die "this run's ticket $ticket_file is gone"
+    # A record's 7th line is when its run got the lock, in this form, which sorts by time.
+    printf -v since '%(%F %T)T' "$((EPOCHSECONDS - pace_apart / 100))"
     for file in "$dir"/machine.lock.*.holder; do
         { mapfile -t fields <"$file"; } 2>/dev/null || continue
         [[ ${#fields[@]} -ge 6 ]] || continue
         is_live "${fields[0]}" "${fields[1]}" || continue
         if [[ ${fields[5]} == '--build '* ]]; then builds=$((builds + 1)); else alone_held=1; fi
+        [[ ${fields[6]-} < $since ]] || recent=$((recent + 1))
     done
 
     if [[ $ticket_kind == alone ]]; then
@@ -618,7 +631,7 @@ machine_state() {
             [[ -n $next_ticket ]] || next_ticket=${entry#* }
         done
         if [[ -z $alone_held && (-z $first_alone || -z $open$due) ]] && ((${#joining[@]} == 0)); then
-            if pace_allows "$builds" "$build_place"; then
+            if pace_allows "$builds" "$build_place" "$recent"; then
                 can_go=1
                 return 0
             fi

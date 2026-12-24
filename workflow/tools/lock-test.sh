@@ -15,7 +15,9 @@ export XDG_RUNTIME_DIR=$tmp/run WORKFLOW_RESOURCES=$tmp/resources.toml HOME=$tmp
 unset WORKFLOW_LOCKS RESOURCE_LOCKED CLAUDE_PID CLAUDE_CODE_SESSION_ID WORKFLOW_LOCK_LOAD_SECONDS \
     WORKFLOW_LOCK_LIMIT_SECONDS WORKFLOW_LOCK_BATCH_EVERY WORKFLOW_LOCK_BATCH_SECONDS WORKFLOW_LOCK_PACE_FREE \
     WORKFLOW_LOCK_PACE_SECONDS WORKFLOW_LOCK_PACE_PRESSURE WORKFLOW_LOCK_PACE_LONGEST WORKFLOW_LOCK_PACE_LATE_SECONDS \
-    WORKFLOW_LOCK_MEMORY_MB WORKFLOW_LAND_PLACE
+    WORKFLOW_LOCK_MEMORY_MB WORKFLOW_LAND_PLACE WORKFLOW_LOCK_PACE_CALM WORKFLOW_LOCK_PACE_BURST_BUILDS
+# Only the cases of bursts have them; the others count on the usual spacing.
+export WORKFLOW_LOCK_PACE_BURST=0
 # No pacing until a case asks for it: the machine's own pressure must not decide what starts.
 export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure WORKFLOW_LOCK_IO_PRESSURE_FILE=$tmp/no-pressure
 mkdir "$tmp/run" "$tmp/home"
@@ -1328,6 +1330,108 @@ if [[ -n $old_lock ]]; then
 fi
 unset WORKFLOW_LOCK_PACE_FREE
 export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure
+
+# Bursts. The spacing is longer than any case, so a build beyond the free one starts early only as part of a burst.
+export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/pressure WORKFLOW_LOCK_IO_PRESSURE_FILE=$tmp/io-pressure \
+    WORKFLOW_LOCK_PACE_FREE=1 WORKFLOW_LOCK_PACE_SECONDS=300 WORKFLOW_LOCK_PACE_BURST=3
+
+new_case
+pressure 5.00
+pressure 5.00 5.00 io-pressure
+for name in b1 b2 b3; do
+    start "$name" --build
+    running "$name"
+done
+start b4 --build
+waits b4
+sleep 3
+! started b4 || fail "a fourth build started in the burst"
+go b1
+running b4
+let_all_go b2 b3 b4
+ended b1 b2 b3 b4
+ok "at low pressure three builds start at once, and the fourth waits"
+
+# <CPU pressure> <I/O pressure>, or - for a file that is missing
+for figures in '40.00 5.00' '5.00 40.00' '- 5.00' '5.00 -'; do
+    read -r cpu io <<<"$figures"
+    new_case
+    rm -f -- "$tmp/pressure" "$tmp/io-pressure"
+    [[ $cpu == - ]] || pressure "$cpu"
+    [[ $io == - ]] || pressure "$io" "$io" io-pressure
+    start b1 --build
+    running b1
+    start b2 --build
+    waits b2
+    sleep 3
+    ! started b2 || fail "a second build started at once with CPU pressure $cpu and I/O pressure $io"
+    go b1
+    running b2
+    go b2
+    ended b1 b2
+done
+ok "no burst while a pressure figure is 40%, or one of the files is missing"
+
+new_case
+pressure 5.00
+pressure 5.00 5.00 io-pressure
+export WORKFLOW_LOCK_PACE_BURST_BUILDS=2
+for name in b1 b2; do
+    start "$name" --build
+    running "$name"
+done
+start b3 --build
+waits b3
+sleep 3
+! started b3 || fail "a burst went past the number of builds it may reach"
+go b1
+running b3
+let_all_go b2 b3
+ended b1 b2 b3
+unset WORKFLOW_LOCK_PACE_BURST_BUILDS
+ok "no burst once as many builds run as it may reach"
+
+if [[ -n $old_lock ]]; then
+    new_case
+    pressure 90.00
+    pressure 5.00 5.00 io-pressure
+    start h --build
+    running h
+    start_old o --build
+    waits o
+    start n --build
+    waits n
+    pressure 5.00
+    sleep 3
+    ! started n || fail "a burst passed an older copy's build that was first in line"
+    ! started o || fail "the older copy's build didn't keep apart"
+    go h
+    running o
+    running n
+    let_all_go o n
+    ended h o n
+    ok "a burst doesn't pass an older copy's build that is first in line"
+
+    new_case
+    start_old h --build
+    running h
+    for name in b1 b2; do
+        start "$name" --build
+        running "$name"
+    done
+    start b3 --build
+    waits b3
+    sleep 3
+    ! started b3 || fail "an older copy's build didn't count as a start"
+    go h
+    running b3
+    let_all_go b1 b2 b3
+    ended h b1 b2 b3
+    ok "an older copy's build counts as a start of a burst"
+fi
+unset WORKFLOW_LOCK_PACE_FREE WORKFLOW_LOCK_PACE_SECONDS
+export WORKFLOW_LOCK_PRESSURE_FILE=$tmp/no-pressure WORKFLOW_LOCK_IO_PRESSURE_FILE=$tmp/no-pressure \
+    WORKFLOW_LOCK_PACE_BURST=0
 
 if [[ -n $old_lock ]]; then
     new_case
