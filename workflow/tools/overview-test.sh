@@ -91,13 +91,15 @@ pane() { # <pid> <lines above the input box...>
     shift
     printf '%s\n' "$@" "$rule" '❯ is that all?' "$rule" '  -- INSERT -- ⏵⏵ bypass permissions on' '  ● main' >"$tmp/panes/%$pid"
 }
+# jupiter's.
+mem_total=65563104
 machine() { # <load> <cpu pressure> <memory GB> <disk GB> [<I/O pressure>]
     echo "$1.50 $1.20 $1.10 3/900 77" >"$tmp/proc/loadavg"
     printf 'some avg10=5.00 avg60=9.00 avg300=%s.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' "$2" \
         >"$tmp/proc/pressure/cpu"
     printf 'some avg10=7.00 avg60=9.00 avg300=%s.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' "${5:-20}" \
         >"$tmp/proc/pressure/io"
-    printf 'MemTotal: 65000000 kB\nMemAvailable: %s kB\n' $(($3 * 1048576 + 1000)) >"$tmp/proc/meminfo"
+    printf 'MemTotal: %s kB\nMemAvailable: %s kB\n' "$mem_total" $(($3 * 1048576 + 1000)) >"$tmp/proc/meminfo"
     printf 'Avail\n %sG\n' "$4" >"$tmp/answers/df"
 }
 usage() { # <weekly percent> <its reset> [<fetched>]
@@ -268,6 +270,18 @@ silent "13 GB after 9"
 hasnt "13 GB, the view" "$("$overview")" 'largest process'
 machine 95 80 14 290
 one_new "memory back" 'memory: 14 GB available, back from past the limit of 10$'
+# A machine with 15 GB has limits of 2 and 3.
+mem_total=15728640
+machine 95 80 2 290
+silent "2 GB available of 15"
+machine 95 80 1 290
+one_new "memory of 15 GB" "memory: 1 GB available, past the limit of 2; the largest process is $hog\$"
+machine 95 80 2 290
+silent "2 GB after 1, of 15"
+machine 95 80 3 290
+one_new "memory of 15 GB back" 'memory: 3 GB available, back from past the limit of 2$'
+mem_total=65563104
+machine 95 80 14 290
 machine 95 80 7 290
 rm "$tmp/proc/40/cwd"
 has "a folder that can't be read" "$("$overview")" '^  largest process: hog \(pid 40\) with 6 GB, session "/r/media work"$'

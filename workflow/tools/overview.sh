@@ -25,7 +25,8 @@ and unpushed for 45 minutes; a weekly limit passing 85, 95 or 100% or resetting;
 minutes without a --seen. Landings are only listed.
 New too: builds that have waited over 5 min while the 1-minute load is under the core count, which lasts while the wait
 is over 3 min and the load under 1.25 times the cores; and a quiet or load run that has held builds back over 3 min.
-With under 10 GB of memory available, the largest process is named, with its folder and Claude session.
+The memory limit is 16% of the machine's memory and the way back 22.4%, each to the nearest GB (10 and 14 GB of 64).
+With less than the limit available, the largest process is named, with its folder and Claude session.
 
 It changes nothing it looks at. The record is in $XDG_RUNTIME_DIR/workflow-overview.
 EOF
@@ -55,10 +56,11 @@ stuck_calm_minutes=3
 stuck_calm_load=125
 landing_minutes=45
 unpushed_minutes=45
+# Of MemTotal, each rounded to the nearest GB.
+memory_low_permille=160
+memory_calm_permille=224
 # These depend on the machine.
 disk_fall_gb=10
-memory_low_gb=10
-memory_calm_gb=14
 disk_low_gb=(250 150 75)
 disk_calm_gb=(270 180 90)
 
@@ -397,15 +399,19 @@ largest_process() {
 }
 
 part_machine() {
-    local cores one five fifteen cpu10 cpu300 io10 io300 available free before largest='' more=''
+    local cores one five fifteen cpu10 cpu300 io10 io300 total available free before largest='' more=''
+    local memory_low_gb memory_calm_gb
     cores=$(nproc)
     read -r one five fifteen _ <"$proc/loadavg"
     read -r cpu10 cpu300 < <(sed -nE 's/^some avg10=([0-9]+).* avg300=([0-9]+).*/\1 \2/p' "$proc/pressure/cpu")
     read -r io10 io300 < <(sed -nE 's/^some avg10=([0-9]+).* avg300=([0-9]+).*/\1 \2/p' "$proc/pressure/io")
-    available=$(awk '$1 == "MemAvailable:" { print int($2 / 1048576) }' "$proc/meminfo")
+    read -r total available < <(awk '$1 == "MemTotal:" { total = $2 } $1 == "MemAvailable:" { available = int($2 / 1048576) }
+        END { print total, available }' "$proc/meminfo")
     # The disk of the repos; /home, / and /nix can be one.
     free=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc '0-9')
     [[ -n $cpu300 && -n $io300 && -n $available && -n $free ]]
+    memory_low_gb=$(((total * memory_low_permille + 524288000) / 1048576000))
+    memory_calm_gb=$(((total * memory_calm_permille + 524288000) / 1048576000))
     if ((available < memory_low_gb)); then
         largest=$(largest_process) || largest=''
         [[ -z $largest ]] || more="; the largest process is $largest"

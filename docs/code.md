@@ -849,7 +849,8 @@
   `workflow-overview` (`overview.sh`, checked by `overview-test.sh`) is what the orchestrator reads at a check-in. Each part
   runs as its own process under a time limit and writes facts (`fact`), which `--new` and `--seen` compare with those of the
   last `--seen`, kept in `$XDG_RUNTIME_DIR/workflow-overview/`; `--help` lists what counts as new.
-  The limits are named at the top of the script, those that depend on the machine (disk, memory) apart.
+  The limits are named at the top of the script: the memory ones as shares of the machine's memory, the disk ones, which
+  depend on the machine, as figures.
 - `scripts/check`: what `workflow-land` runs here: the lint and the tests, and the nix builds and flake checks, each
   only when a file it depends on has changed.
 - `claude-config/settings.json`: the global Claude Code settings, linked from `~/.claude/settings.json`.
