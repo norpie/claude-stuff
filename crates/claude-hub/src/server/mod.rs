@@ -45,6 +45,7 @@ pub mod queue;
 pub mod queue_files;
 mod spend;
 pub mod start;
+mod tells;
 pub mod tls;
 pub mod usage;
 
@@ -78,6 +79,8 @@ pub const DEFAULT_REFUSE_DELAY: Duration = Duration::from_secs(1);
 /// A client connection that sends no first message in this time is closed.
 pub const DEFAULT_FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const DEFAULT_POLL_HOLD: Duration = Duration::from_secs(25);
+/// How long done marks are gathered before their poster is told of them.
+pub const DEFAULT_TELL_AFTER: Duration = Duration::from_secs(90);
 
 pub struct Config {
     pub socket: PathBuf,
@@ -92,6 +95,8 @@ pub struct Config {
     pub pair_ttl: Duration,
     pub refuse_delay: Duration,
     pub first_message_timeout: Duration,
+    /// See [`DEFAULT_TELL_AFTER`].
+    pub tell_after: Duration,
 }
 
 pub struct Handle {
@@ -221,16 +226,21 @@ impl Shared {
     }
 
     /// Saves the queue and tells every client what changed. Called with the state and queue locks
-    /// held, so `catch_up`, which takes both, misses and repeats nothing. A failed save is logged.
+    /// held, so `catch_up`, which takes both, misses and repeats nothing.
     fn publish_queue(&self, queue: &Queue, items: Vec<QueueItem>, removed: Vec<String>) {
-        if let Err(e) = queue.save(&self.queue_path) {
-            eprintln!("queue: can't save {}: {e:#}", self.queue_path.display());
-        }
+        self.save_queue(queue);
         let _ = self.queue_tx.send(ServerMsg::QueueChanged {
             items,
             removed,
             last_opened_ms: queue.last_opened_ms(),
         });
+    }
+
+    /// A failed save is logged.
+    fn save_queue(&self, queue: &Queue) {
+        if let Err(e) = queue.save(&self.queue_path) {
+            eprintln!("queue: can't save {}: {e:#}", self.queue_path.display());
+        }
     }
 
     fn devices(&self) -> MutexGuard<'_, Devices> {
@@ -599,6 +609,7 @@ pub async fn serve_with_peers(
         closing,
     )));
     tasks.push(tokio::spawn(sweep_loop(shared.clone())));
+    tasks.push(tokio::spawn(tells::run(shared.clone(), config.tell_after)));
     tasks.push(tokio::spawn(addresses_loop(shared.clone())));
     tasks.push(tokio::spawn(spend::run(
         shared.clone(),

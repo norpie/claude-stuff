@@ -5,7 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use claude_hub::server::{Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, Handle, serve_with_projects};
+use claude_hub::server::{
+    Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, DEFAULT_TELL_AFTER, Handle, serve_with_projects,
+};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -37,6 +39,7 @@ pub async fn start(machine: &str) -> TempHub {
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
         first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
+        tell_after: DEFAULT_TELL_AFTER,
     };
     let handle = serve_with_projects(config, Some(projects)).await.unwrap();
     TempHub {
@@ -359,6 +362,7 @@ async fn starts_hub(machine: &str, hello_timeout: Duration, extra: Extra) -> Tem
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
         first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
+        tell_after: DEFAULT_TELL_AFTER,
     };
     let mut start = StartConfig {
         roots: if two_roots {
@@ -694,6 +698,7 @@ async fn start_usage(
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
         first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
+        tell_after: DEFAULT_TELL_AFTER,
     };
     let handle = serve_with(
         config,
@@ -761,6 +766,7 @@ pub async fn start_with_locks(machine: &str) -> (TempHub, PathBuf, PathBuf) {
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
         first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
+        tell_after: DEFAULT_TELL_AFTER,
     };
     let handle = serve_with(
         config,

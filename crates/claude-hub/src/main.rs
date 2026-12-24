@@ -13,8 +13,8 @@ use claude_hub::server::peers::PeersConfig;
 use claude_hub::server::start::{default_user_agents, under_systemd};
 use claude_hub::server::{
     Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, DEFAULT_LISTEN, DEFAULT_PAIR_TTL, DEFAULT_POLL_HOLD,
-    DEFAULT_REFUSE_DELAY, Options, ctl, default_machine, default_projects_dir, default_socket,
-    now_ms, serve_with_peers,
+    DEFAULT_REFUSE_DELAY, DEFAULT_TELL_AFTER, Options, ctl, default_machine, default_projects_dir,
+    default_socket, now_ms, serve_with_peers,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -252,6 +252,7 @@ async fn main() -> anyhow::Result<()> {
                     pair_ttl: DEFAULT_PAIR_TTL,
                     refuse_delay: DEFAULT_REFUSE_DELAY,
                     first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
+                    tell_after: DEFAULT_TELL_AFTER,
                 },
                 Options {
                     projects_dir: default_projects_dir(),

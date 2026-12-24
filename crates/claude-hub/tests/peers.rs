@@ -10,7 +10,8 @@ use claude_hub::protocol::{ClientMsg, PeerFrame, PeerStatus, ServerMsg};
 use claude_hub::server::peers::PeersConfig;
 use claude_hub::server::start::StartConfig;
 use claude_hub::server::{
-    Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, Handle, Options, ctl, serve_with_peers,
+    Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, DEFAULT_TELL_AFTER, Handle, Options, ctl,
+    serve_with_peers,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -51,6 +52,7 @@ async fn serve(dir: &Path, machine: &str, listen: SocketAddr, peers: PeersConfig
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
         first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
+        tell_after: DEFAULT_TELL_AFTER,
     };
     let options = Options {
         projects_dir: Some(dir.join("projects")),

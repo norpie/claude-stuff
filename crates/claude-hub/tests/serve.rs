@@ -10,7 +10,8 @@ use claude_hub::protocol::{
 };
 use claude_hub::server::start::StartConfig;
 use claude_hub::server::{
-    Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, Handle, Options, serve, serve_with, serve_with_projects,
+    Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, DEFAULT_TELL_AFTER, Handle, Options, serve, serve_with,
+    serve_with_projects,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -46,6 +47,7 @@ fn config(socket: &Path, state_dir: &Path, poll_hold: Duration) -> Config {
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
         first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
+        tell_after: DEFAULT_TELL_AFTER,
     }
 }
 
@@ -4772,5 +4774,165 @@ async fn a_peer_is_revoked_or_replaced_and_its_name_is_a_machine_name() {
     let (_, reply) = post(&hub.socket, "/admin/revoke", revoke, true).await;
     assert_eq!(reply["revoked"], json!(true));
     assert_eq!(refused(&next_any(&mut second).await), "revoked");
+    hub.handle.stop().await;
+}
+
+const TELL_AFTER: Duration = Duration::from_millis(500);
+
+async fn start_telling(dir: tempfile::TempDir, state_dir: PathBuf, tell_after: Duration) -> Hub {
+    let socket = dir.path().join("mod.sock");
+    let mut config = config(&socket, &state_dir, Duration::from_secs(1));
+    config.tell_after = tell_after;
+    start_with(dir, config).await
+}
+
+/// A hub with `sess-1` of `h/u/r`, an action it posted per key, and a phone.
+async fn telling_hub(tell_after: Duration, keys: &[&str]) -> (Hub, Ws) {
+    let dir = tempfile::tempdir().unwrap();
+    let state_dir = dir.path().join("state");
+    let hub = start_telling(dir, state_dir, tell_after).await;
+    let phone = connect(&hub).await;
+    say_hello(&hub, "sess-1").await;
+    for key in keys {
+        post_item(&hub, "sess-1", key, "action", "do it").await;
+    }
+    (hub, phone)
+}
+
+async fn say_hello(hub: &Hub, session: &str) {
+    let hello = queue_hello(session, "git@h:u/r.git");
+    post(&hub.socket, "/mod/hello", hello, true).await;
+}
+
+async fn mark(phone: &mut Ws, item: &str, mark: claude_hub::protocol::QueueMark) {
+    send(phone, &send_mark(item, mark)).await;
+    let (_, accepted, ..) = next_queue_result(phone).await;
+    assert!(accepted);
+}
+
+/// One poll: the commands waiting, or none once the hold has passed.
+async fn polled(hub: &Hub, session: &str) -> Vec<Value> {
+    let body = json!({ "session_id": session });
+    let (_, reply) = post(&hub.socket, "/mod/poll", body, true).await;
+    reply["commands"].as_array().unwrap().clone()
+}
+
+/// The one prompt waiting for the session, as (command id, text).
+async fn told_prompt(hub: &Hub, session: &str) -> (String, String) {
+    let commands = polled(hub, session).await;
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    let id = commands[0]["command_id"].as_str().unwrap();
+    assert!(id.starts_with("queue-done-q"), "{id}");
+    (id.into(), commands[0]["text"].as_str().unwrap().into())
+}
+
+fn stored_tell(state_dir: &Path, index: usize) -> Value {
+    let bytes = std::fs::read(state_dir.join("queue.json")).unwrap();
+    let queue: Value = serde_json::from_slice(&bytes).unwrap();
+    queue["items"][index]["tell"].clone()
+}
+
+const A_DONE: &str = "The user marked the review item a (\"title a\") done.";
+
+#[tokio::test]
+async fn done_marks_in_one_window_make_one_prompt_once() {
+    use claude_hub::protocol::QueueMark;
+    let (hub, mut phone) = telling_hub(TELL_AFTER, &["a", "b"]).await;
+    mark(&mut phone, "q1", QueueMark::Done).await;
+    mark(&mut phone, "q2", QueueMark::Done).await;
+    assert_eq!(
+        told_prompt(&hub, "sess-1").await.1,
+        "The user marked these review items done: a (\"title a\"), b (\"title b\")."
+    );
+    mark(&mut phone, "q1", QueueMark::Done).await;
+    assert!(polled(&hub, "sess-1").await.is_empty());
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn an_item_closed_or_posted_again_is_not_told() {
+    use claude_hub::protocol::QueueMark;
+    let (hub, mut phone) = telling_hub(TELL_AFTER, &["b", "c", "a"]).await;
+    for item in ["q1", "q2", "q3"] {
+        mark(&mut phone, item, QueueMark::Done).await;
+    }
+    review(&hub, "sess-1", json!({"action": "close", "key": "b"})).await;
+    post_item(&hub, "sess-1", "c", "action", "again").await;
+    assert_eq!(told_prompt(&hub, "sess-1").await.1, A_DONE);
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn seen_and_back_marks_tell_nothing() {
+    use claude_hub::protocol::QueueMark;
+    let (hub, mut phone) = telling_hub(TELL_AFTER, &["a"]).await;
+    mark(&mut phone, "q1", QueueMark::Seen).await;
+    mark(&mut phone, "q1", QueueMark::Back).await;
+    assert!(polled(&hub, "sess-1").await.is_empty());
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_mark_with_no_live_session_reaches_the_next_one_of_the_project() {
+    use claude_hub::protocol::QueueMark;
+    let (hub, mut phone) = telling_hub(TELL_AFTER, &["a"]).await;
+    let end = json!({"session_id": "sess-1", "events": [{"type": "end"}]});
+    post(&hub.socket, "/mod/events", end, true).await;
+    mark(&mut phone, "q1", QueueMark::Done).await;
+    tokio::time::sleep(TELL_AFTER * 2).await;
+    say_hello(&hub, "sess-2").await;
+    assert_eq!(told_prompt(&hub, "sess-2").await.1, A_DONE);
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_mark_survives_a_restart_and_is_told_once() {
+    use claude_hub::protocol::QueueMark;
+    let (hub, mut phone) = telling_hub(Duration::from_secs(60), &["a"]).await;
+    mark(&mut phone, "q1", QueueMark::Done).await;
+    drop(phone);
+    let Hub {
+        handle,
+        state_dir,
+        _dir,
+        ..
+    } = hub;
+    handle.stop().await;
+
+    let hub = start_telling(_dir, state_dir, TELL_AFTER).await;
+    // Another session of the project is there first; the poster still gets it.
+    say_hello(&hub, "sess-2").await;
+    say_hello(&hub, "sess-1").await;
+    let (id, text) = told_prompt(&hub, "sess-1").await;
+    assert_eq!(text, A_DONE);
+    command_result(&hub, &id, "done", None).await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !stored_tell(&hub.state_dir, 0).is_null() {
+        assert!(Instant::now() < deadline, "the mark is still to be told");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let Hub {
+        handle,
+        state_dir,
+        _dir,
+        ..
+    } = hub;
+    handle.stop().await;
+
+    let hub = start_telling(_dir, state_dir, TELL_AFTER).await;
+    say_hello(&hub, "sess-1").await;
+    assert!(polled(&hub, "sess-1").await.is_empty());
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_refused_prompt_is_not_sent_again_at_once_and_stays_untold() {
+    use claude_hub::protocol::QueueMark;
+    let (hub, mut phone) = telling_hub(TELL_AFTER, &["a"]).await;
+    mark(&mut phone, "q1", QueueMark::Done).await;
+    let (id, _) = told_prompt(&hub, "sess-1").await;
+    command_result(&hub, &id, "refused", Some("nope")).await;
+    assert!(polled(&hub, "sess-1").await.is_empty());
+    assert_eq!(stored_tell(&hub.state_dir, 0)["sent"], json!(false));
     hub.handle.stop().await;
 }

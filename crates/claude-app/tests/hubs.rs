@@ -11,7 +11,9 @@ use claude_app_lib::hubs::{
 use claude_app_lib::locks::{LocksView, MachineLocks, ResourceView};
 use claude_app_lib::notifications::{Change, Post};
 use claude_app_lib::usage::{Role, UsageView};
-use claude_hub::server::{Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, Handle, serve_with_projects};
+use claude_hub::server::{
+    Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, DEFAULT_TELL_AFTER, Handle, serve_with_projects,
+};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -44,6 +46,7 @@ fn hub_config(dir: &Path, listen: SocketAddr, machine: &str) -> Config {
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
         first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
+        tell_after: DEFAULT_TELL_AFTER,
     }
 }
 
@@ -737,6 +740,7 @@ async fn start_hub_with(dir: &Path, orchestrator: bool) -> (Hub, PathBuf, PathBu
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
         first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
+        tell_after: DEFAULT_TELL_AFTER,
     };
     let mut start = StartConfig {
         roots: vec![root.clone()],

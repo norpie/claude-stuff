@@ -174,11 +174,15 @@
     it ends), `serve_with_projects` (`serve` uses `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`). `/mod/poll` answers at once with pending commands
     (woken by `commands_ready`); command changes go out on their own broadcast (`publish_commands`).
     `/mod/review` (post, list, close for the calling session's project); `Shared.queue`/`queue_tx`,
-    `publish_queue` (saves, sends `QueueChanged`; lock order state, then queue); the sweep's `expire_queue` (deletes the dropped items' copies). A post's files are copied on a blocking thread before the locks; a replaced item's copies go after the post; `Shared.queue_files_dir`, swept of unnamed files on start. On start, a
+    `publish_queue` (`save_queue`, then sends `QueueChanged`; lock order state, then queue); the sweep's `expire_queue` (deletes the dropped items' copies). A post's files are copied on a blocking thread before the locks; a replaced item's copies go after the post; `Shared.queue_files_dir`, swept of unnamed files on start. On start, a
     review notification for every unseen decision and problem in `queue.json`.
   - `src/server/queue.rs`: the review queue store: items by project and the poster's key, `q<n>` ids, the
     user's marks (seen, back, done), the last look, answers, lines new since the last seen, 48 h history of
-    cleared items; `queue.json` in the state dir (a corrupt one moved to `queue.json.bad`). `files_total_except`, `file_ids_of`, `file_ids`, `expired_file_ids`; `QueueError::QueueFull`.
+    cleared items; `queue.json` in the state dir (a corrupt one moved to `queue.json.bad`). A device's done mark stays on the item as `tell` until the poster has it (`untold`, `tell_sent`, `told`; close and a new post drop it; an item with one doesn't expire). `files_total_except`, `file_ids_of`, `file_ids`, `expired_file_ids`; `QueueError::QueueFull`.
+  - `src/server/tells.rs`: tells posters of done marks: a loop that gathers the untold ones by `answer_target`,
+    sends one prompt (`queue-done-<item>-<ms>`) `Config.tell_after` (90 s) after the oldest mark or the hub's
+    start, and follows the command until told; a session that refused or lost it is left alone for 5 min. Takes
+    state, then queue.
   - `src/server/queue_files.rs`: queue item files: `copy_in` (10 files, 200 MB each, the 1 GB budget; relative paths from the session's cwd; nothing left on a refusal), copies named by 16 hex chars in `<state>/queue-files/` (0700, files 0600), `media_type` by extension, `delete`, `cleanup`, `read_chunk`, `chunk_for`.
   - `src/server/git.rs`: read-only git: `run` (byte cap, 10 s limit, `GIT_OPTIONAL_LOCKS=0`, literal pathspecs,
     config overrides), `top`, `log` (tips: HEAD, local branches and their upstreams; later pages from the first

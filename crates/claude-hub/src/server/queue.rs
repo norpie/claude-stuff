@@ -72,6 +72,17 @@ struct Stored {
     /// The lines as the user last saw them; what `new_lines` is measured against.
     #[serde(default)]
     seen_lines: Vec<String>,
+    /// A device's done mark the poster hasn't been told of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tell: Option<Tell>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Tell {
+    at_ms: u64,
+    /// A session has the prompt queued.
+    #[serde(default)]
+    sent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -91,11 +102,6 @@ fn by_order(a: &QueueItem, b: &QueueItem) -> std::cmp::Ordering {
         .then_with(|| a.posted_ms.cmp(&b.posted_ms))
         .then_with(|| a.id.len().cmp(&b.id.len()))
         .then_with(|| a.id.cmp(&b.id))
-}
-
-fn is_expired(item: &QueueItem, now: u64) -> bool {
-    item.cleared_ms
-        .is_some_and(|c| now.saturating_sub(c) >= HISTORY_MS)
 }
 
 impl Queue {
@@ -125,6 +131,10 @@ impl Queue {
                 return Queue::default();
             }
         };
+        // Queued in a session before the restart: told, as far as we know.
+        for stored in &mut queue.items {
+            stored.tell.take_if(|t| t.sent);
+        }
         queue.expire(now);
         queue
     }
@@ -218,7 +228,8 @@ impl Queue {
             item.done_ms = None;
             item.done_by = None;
             item.cleared_ms = None;
-            return Ok((item.clone(), false));
+            stored.tell = None;
+            return Ok((stored.item.clone(), false));
         }
 
         self.next_id += 1;
@@ -249,6 +260,7 @@ impl Queue {
         self.items.push(Stored {
             item: item.clone(),
             seen_lines: Vec::new(),
+            tell: None,
         });
         Ok((item, true))
     }
@@ -285,7 +297,7 @@ impl Queue {
     pub fn expired_file_ids(&self, now: u64) -> Vec<String> {
         self.items
             .iter()
-            .filter(|s| is_expired(&s.item, now))
+            .filter(|s| s.is_expired(now))
             .flat_map(|s| s.item.files.iter().map(|f| f.id.clone()))
             .collect()
     }
@@ -344,7 +356,8 @@ impl Queue {
             item.done_by = Some("lead".to_string());
         }
         item.cleared_ms.get_or_insert(now);
-        Ok(item.clone())
+        stored.tell = None;
+        Ok(stored.item.clone())
     }
 
     /// A mark from a device. `Seen` clears every kind but an action; `Done` is for actions only and
@@ -369,11 +382,54 @@ impl Queue {
                 if item.done_ms.is_none() {
                     item.done_ms = Some(now);
                     item.done_by = Some(by.to_string());
+                    stored.tell = Some(Tell {
+                        at_ms: now,
+                        sent: false,
+                    });
                 }
-                item.cleared_ms.get_or_insert(now);
+                stored.item.cleared_ms.get_or_insert(now);
             }
         }
         Ok(stored.item.clone())
+    }
+
+    /// The done marks still to be told, oldest first, each with the time of its mark.
+    pub fn untold(&self) -> Vec<(QueueItem, u64)> {
+        let mut out: Vec<(QueueItem, u64)> = self
+            .items
+            .iter()
+            .filter_map(|s| {
+                let tell = s.tell.filter(|t| !t.sent)?;
+                Some((s.item.clone(), tell.at_ms))
+            })
+            .collect();
+        out.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| by_order(&a.0, &b.0)));
+        out
+    }
+
+    /// Records whether a session has the prompt for the mark made at `at_ms` queued. Nothing
+    /// happens if the item was closed or posted again since. True if something changed.
+    pub fn tell_sent(&mut self, item_id: &str, at_ms: u64, sent: bool) -> bool {
+        let tell = self
+            .find_mut(item_id)
+            .ok()
+            .and_then(|s| s.tell.as_mut())
+            .filter(|t| t.at_ms == at_ms && t.sent != sent);
+        match tell {
+            Some(tell) => {
+                tell.sent = sent;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The poster has been told of the mark made at `at_ms`. True if something changed.
+    pub fn told(&mut self, item_id: &str, at_ms: u64) -> bool {
+        self.find_mut(item_id)
+            .ok()
+            .and_then(|s| s.tell.take_if(|t| t.at_ms == at_ms))
+            .is_some()
     }
 
     /// The user opened the queue.
@@ -411,7 +467,7 @@ impl Queue {
     pub fn expire(&mut self, now: u64) -> Vec<String> {
         let mut dropped = Vec::new();
         self.items.retain(|s| {
-            let gone = is_expired(&s.item, now);
+            let gone = s.is_expired(now);
             if gone {
                 dropped.push(s.item.id.clone());
             }
@@ -422,6 +478,14 @@ impl Queue {
 }
 
 impl Stored {
+    fn is_expired(&self, now: u64) -> bool {
+        self.tell.is_none()
+            && self
+                .item
+                .cleared_ms
+                .is_some_and(|c| now.saturating_sub(c) >= HISTORY_MS)
+    }
+
     fn see(&mut self, now: u64) {
         let item = &mut self.item;
         if item.seen_ms.is_none() {
@@ -1042,6 +1106,91 @@ mod tests {
             q.set_answer("q9", answer("x"), 3),
             Err(QueueError::UnknownItem)
         );
+    }
+
+    #[test]
+    fn a_done_mark_is_to_be_told_once() {
+        let mut q = Queue::default();
+        add(&mut q, "a", QueueKind::Action, "x", 1);
+        q.mark("q1", QueueMark::Done, "phone", 3).unwrap();
+        assert_eq!(q.untold(), [(q.get("q1").unwrap(), 3)]);
+        assert!(q.told("q1", 3));
+        q.mark("q1", QueueMark::Done, "phone", 5).unwrap();
+        assert!(q.untold().is_empty());
+    }
+
+    #[test]
+    fn close_and_a_new_post_drop_what_was_to_be_told() {
+        let mut q = Queue::default();
+        add(&mut q, "a", QueueKind::Action, "x", 1);
+        q.mark("q1", QueueMark::Done, "phone", 2).unwrap();
+        q.close("host/u/r", "a", 3).unwrap();
+        assert!(q.untold().is_empty());
+
+        add(&mut q, "a", QueueKind::Action, "y", 4);
+        q.mark("q1", QueueMark::Done, "phone", 5).unwrap();
+        add(&mut q, "a", QueueKind::Action, "z", 6);
+        assert!(q.untold().is_empty());
+        q.mark("q1", QueueMark::Done, "phone", 7).unwrap();
+        assert_eq!(q.untold()[0].1, 7);
+    }
+
+    #[test]
+    fn seen_and_back_leave_nothing_to_tell() {
+        let mut q = Queue::default();
+        add(&mut q, "a", QueueKind::Action, "x", 1);
+        q.mark("q1", QueueMark::Seen, "phone", 2).unwrap();
+        q.mark("q1", QueueMark::Back, "phone", 3).unwrap();
+        assert!(q.untold().is_empty());
+    }
+
+    #[test]
+    fn a_save_keeps_an_unsent_tell_and_a_load_drops_a_sent_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("queue.json");
+        let mut q = Queue::default();
+        add(&mut q, "a", QueueKind::Action, "x", 1);
+        add(&mut q, "b", QueueKind::Action, "y", 1);
+        q.mark("q1", QueueMark::Done, "phone", 2).unwrap();
+        q.mark("q2", QueueMark::Done, "phone", 3).unwrap();
+        assert!(q.tell_sent("q2", 3, true));
+        assert_eq!(q.untold().len(), 1);
+        q.save(&path).unwrap();
+        let mut back = Queue::load(&path, 4);
+        assert_eq!(back.untold(), [(back.get("q1").unwrap(), 2)]);
+        assert!(!back.told("q2", 3));
+        assert!(!back.tell_sent("q2", 3, false));
+    }
+
+    #[test]
+    fn a_file_without_tells_loads() {
+        let mut q = Queue::default();
+        add(&mut q, "a", QueueKind::Action, "x", 1);
+        let old = serde_json::to_string(&q).unwrap();
+        assert!(!old.contains("\"tell\""));
+        let back: Queue = serde_json::from_str(&old).unwrap();
+        assert!(back.untold().is_empty());
+    }
+
+    #[test]
+    fn an_untold_item_outlives_the_history_and_goes_once_told() {
+        let mut q = Queue::default();
+        add(&mut q, "a", QueueKind::Action, "x", 0);
+        q.mark("q1", QueueMark::Done, "phone", 10).unwrap();
+        assert!(q.expired_file_ids(1000 * HOUR).is_empty());
+        assert!(q.expire(1000 * HOUR).is_empty());
+        q.told("q1", 10);
+        assert_eq!(q.expire(1000 * HOUR), ["q1"]);
+    }
+
+    #[test]
+    fn a_stale_time_tells_nothing() {
+        let mut q = Queue::default();
+        add(&mut q, "a", QueueKind::Action, "x", 1);
+        q.mark("q1", QueueMark::Done, "phone", 2).unwrap();
+        assert!(!q.told("q1", 1));
+        assert!(!q.tell_sent("q1", 1, true));
+        assert_eq!(q.untold().len(), 1);
     }
 
     #[test]

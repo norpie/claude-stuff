@@ -17,7 +17,9 @@ use claude_hub::server::backend::{
     AgentEvent, Backend, Held, Interrupted, Launch, LaunchError, Launched, Progress,
 };
 use claude_hub::server::start::StartConfig;
-use claude_hub::server::{Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, Handle, Options, serve_with};
+use claude_hub::server::{
+    Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, DEFAULT_TELL_AFTER, Handle, Options, serve_with,
+};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
@@ -475,6 +477,7 @@ async fn hub() -> Hub {
         pair_ttl: Duration::from_secs(300),
         refuse_delay: Duration::from_millis(20),
         first_message_timeout: DEFAULT_FIRST_MESSAGE_TIMEOUT,
+        tell_after: DEFAULT_TELL_AFTER,
     };
     let options = Options {
         projects_dir: Some(dir.path().join("projects")),
