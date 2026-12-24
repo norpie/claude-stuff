@@ -23,8 +23,8 @@ use tuidom_components::{
     VimMode,
 };
 use tuidom_ui::{
-    Callback, NodeRef, Signal, View, component, derived, dyn_spans, effect, fragment, node_ref,
-    on_cleanup, on_mount, state, untracked, view,
+    Callback, NodeRef, Signal, View, derived, dyn_spans, effect, fragment, node_ref, on_cleanup,
+    on_mount, state, untracked, view,
 };
 
 use crate::agents_ui;
@@ -1972,10 +1972,6 @@ impl Session {
         let following = self.following;
         let selected = self.selected;
         let card = self.card;
-        let box_mounted = state({
-            let this = this.clone();
-            Callback::new(move |_: ()| this.take_box_focus())
-        });
         let column_height = self.column_height;
         let answer_host = state({
             let this = this.clone();
@@ -2234,6 +2230,11 @@ impl Session {
                 }
             }
         };
+        let box_mounted = move || -> View {
+            let host = answer_host.get().expect("the screen handle is set");
+            on_mount(move || host.take_box_focus());
+            fragment(Vec::new())
+        };
         let middle = move || -> View {
             view! {
                 box {
@@ -2312,7 +2313,7 @@ impl Session {
                                 on_dismiss: move |()| dismissed.set(Some(text.get())),
                             },
                         },
-                        OnMount { run: box_mounted.get() },
+                        { box_mounted() },
                         },
                         StatusBar {
                             left: view! { FactLine { facts: place.get() } },
@@ -2360,13 +2361,6 @@ impl Session {
             }
         }
     }
-}
-
-/// Runs `run` once, when it mounts.
-#[component]
-fn OnMount(run: Callback<()>) -> View {
-    on_mount(move || run.call(()));
-    fragment(Vec::new())
 }
 
 /// The sidebar's facts under the title: the project unless it is the title, the branch when
