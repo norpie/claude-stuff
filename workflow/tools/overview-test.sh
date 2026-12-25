@@ -66,7 +66,7 @@ stand_in workflow-checkin checkin
 stand_in workflow-projects projects
 stand_in nproc nproc
 stand_in df '"df$([[ ${!#} != "$WORKFLOW_OVERVIEW_SHM" ]] || echo .shm)"'
-stand_in systemctl '"syncthing.$([[ $1 == --user ]] && echo user || echo system)"'
+stand_in systemctl '"$(if [[ $2 == show ]]; then echo "pid.$3"; elif [[ $1 == --user ]]; then echo syncthing.user; else echo syncthing.system; fi)"'
 printf '#!%s\nfor id; do :; done\ncat "%s/panes/$id"\n' "$BASH" "$tmp" >"$tmp/bin/tmux"
 chmod +x "$tmp/bin/tmux"
 
@@ -536,7 +536,7 @@ silent "slots can be read again, unchanged"
 printf '#!%s\nsleep 30\n' "$BASH" >"$tmp/bin/systemctl"
 got=$(WORKFLOW_OVERVIEW_PART_SECONDS=2 "$overview" --new)
 has "a part that hangs" "$got" "^services: can't be read$"
-stand_in systemctl '"syncthing.$([[ $1 == --user ]] && echo user || echo system)"'
+stand_in systemctl '"$(if [[ $2 == show ]]; then echo "pid.$3"; elif [[ $1 == --user ]]; then echo syncthing.user; else echo syncthing.system; fi)"'
 ok "a part that hangs is ended"
 
 looked=$(<"$XDG_RUNTIME_DIR/workflow-overview/looked")
@@ -606,6 +606,72 @@ git -C "$claude" update-ref -d refs/remotes/origin/main
 hasnt "nothing pushed to compare with" "$("$overview")" "installed:|can't be read"
 unset WORKFLOW_OVERVIEW_INSTALLED
 ok "the switch and the installed commit"
+
+# The nix repo's lock against each input's main, and what runs against the lock.
+lock=$tmp/repos/nix/flake.lock
+media=$tmp/repos/media
+mkdir -p "$tmp/repos/nix"
+git init -q "$media"
+for n in 1 2 3; do commit "$media" "$n" "feat: $n"; done
+media_first=$(git -C "$media" rev-parse HEAD~2)
+media_third=$(git -C "$media" rev-parse HEAD)
+git -C "$claude" remote add origin git@github.com:someone/tools.git
+pushed "$fourth"
+write_lock() { # <the tools' commit> <media's>; at the clock's time
+    jq -n --arg tools "$1" --arg media "$2" --arg url "file://$media" '{root: "root", nodes: {
+        root: {inputs: {tools: "tools_2", media: "media", fork: "fork", shared: ["tools", "shared"]}},
+        tools_2: {original: {type: "github", owner: "someone", repo: "tools"}, locked: {rev: $tools}},
+        fork: {original: {type: "github", owner: "someone", repo: "fork"}, locked: {rev: $tools}},
+        media: {original: {type: "git", url: $url}, locked: {rev: $media}}}}' >"$lock"
+    touch -d "@$WORKFLOW_OVERVIEW_NOW" "$lock"
+}
+runs() { # <media's commit>
+    echo 4321 >"$tmp/answers/pid.media.service"
+    mkdir -p "$tmp/proc/4321"
+    printf 'A=1\0MEDIA_GIT_COMMIT=%s\0B=2\0' "$1" >"$tmp/proc/4321/environ"
+}
+lagging='flake\.lock:|running:'
+tick
+write_lock "$fourth" "$media_third"
+runs "$media_third"
+tick
+switch c
+"$overview" --seen >/dev/null
+hasnt "nothing lags" "$("$overview")" "$lagging"
+tick
+write_lock "$first" "$media_first"
+got=$("$overview")
+has "a lagging github input" "$got" "^flake.lock: tools is at ${first:0:7}, its origin/main is at ${fourth:0:7}, 3 commits newer\$"
+has "a lagging git+file input" "$got" "^flake.lock: media is at ${media_first:0:7}, its main is at ${media_third:0:7}, 2 commits newer\$"
+has "a lock written after the switch" "$got" '^flake.lock: written 03-04 [0-9:]+, after the last switch at 03-04 [0-9:]+$'
+has "a program not at the lock" "$got" "^running: media is at ${media_third:0:7}, flake.lock names ${media_first:0:7}\$"
+hasnt "another repo's input" "$got" 'fork|shared'
+silent "a lag without a switch"
+tick
+write_lock "$fourth" "$media_first"
+runs "$media_first"
+tick
+switch d
+one_new "a switch that left an input behind" "system: switched at [0-9:]+ \(d\); flake.lock: media is at ${media_first:0:7}, its main is at ${media_third:0:7}, 2 commits newer\$"
+write_lock "$fourth" "$media_third"
+tick
+switch e
+one_new "a switch that didn't restart a program" "system: switched at [0-9:]+ \(e\); running: media is at ${media_first:0:7}, flake.lock names ${media_third:0:7}\$"
+rm "$tmp/answers/pid.media.service"
+hasnt "a program that doesn't run" "$("$overview")" "$lagging"
+echo 4322 >"$tmp/answers/pid.media.service"
+hasnt "a program whose environment can't be read" "$("$overview")" "$lagging|can't be read"
+git -C "$media" branch -q -m other
+tick
+switch f
+has "an input without its main" "$("$overview")" "^flake.lock: media can't be compared with its main\$"
+one_new "a switch with an input that can't be compared" 'system: switched at [0-9:]+ \(f\)$'
+echo '{' >"$lock"
+touch -d "@$WORKFLOW_OVERVIEW_NOW" "$lock"
+has "a damaged lock" "$("$overview")" "^flake.lock: can't be read\$"
+rm "$lock"
+hasnt "no lock" "$("$overview")" "$lagging|can't be read"
+ok "the lock's lag"
 
 # The global git identity.
 git_email t@example.invalid

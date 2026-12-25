@@ -862,6 +862,7 @@
   runs as its own process under a time limit and writes facts (`fact`), which `--new` and `--seen` compare with those of the
   last `--seen`, kept in `$XDG_RUNTIME_DIR/workflow-overview/`; `--help` lists what counts as new.
   In the package it is a wrapper that passes the commit of the flake (`WORKFLOW_OVERVIEW_INSTALLED`) to the tested script.
+  Its `system` part compares that, `~/repos/nix/flake.lock`, each own input's main and a service's `<INPUT>_GIT_COMMIT`.
   The limits are named at the top of the script: the memory ones as shares of the machine's memory, the disk ones, which
   depend on the machine, as figures.
 - `scripts/check`: what `workflow-land` runs here: the lint and the tests, and the nix builds and flake checks, each

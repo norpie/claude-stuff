@@ -31,6 +31,10 @@ With less than the limit available, the largest process is named, with its folde
 New too: /dev/shm holding 4 GB or more, until it is under 3 GB, with the largest file in it.
 New too: a system switch to another system, or to the same one while the installed claude tools differ from the claude
 repo's origin/main (as last fetched; nothing is fetched). A push that isn't switched to yet isn't news.
+What lags in ~/repos/nix/flake.lock is in the view, and goes with that news of a switch: an input that isn't at its
+repo's main (the git+file inputs, and the claude repo's origin/main as last fetched), a lock written after the last
+switch, and an <input>.service of the user's that runs another commit than the lock's. That commit is the service's
+<INPUT>_GIT_COMMIT; one without it, as inference and hearth, gets no line.
 New too: a global git user.email ending in .invalid, as a test that wrote the real setting leaves, and its end.
 
 It changes nothing it looks at. The record is in $XDG_RUNTIME_DIR/workflow-overview.
@@ -484,10 +488,77 @@ installed_words() {
     echo "$words"
 }
 
+# The user's own inputs in the nix repo's lock, tab-separated: name, repo, wanted ref, words for that ref, locked commit.
+own_inputs() { # <flake.lock>
+    local claude=${WORKFLOW_REPOS_DIR:-$HOME/repos}/claude origin list name type from branch commit
+    origin=$(git -C "$claude" remote get-url origin 2>/dev/null) || origin=''
+    origin=${origin%.git}
+    list=$(jq -r '.nodes as $nodes | $nodes[.root].inputs | to_entries[] | select(.value | type == "string")
+        | .key as $name | $nodes[.value] | .original as $from
+        | select($from.type == "github" or ($from.type == "git" and ($from.url | startswith("file://"))))
+        | [$name, $from.type, (if $from.type == "git" then $from.url[7:] else "\($from.owner)/\($from.repo)" end),
+            ($from.ref // "main" | ltrimstr("refs/heads/")), .locked.rev // "-"] | @tsv' "$1") || return 1
+    while IFS=$'\t' read -r name type from branch commit; do
+        if [[ $type == git ]]; then
+            printf '%s\t' "$name" "$from" "refs/heads/$branch" "its $branch"
+        elif [[ $origin == *[:/]"$from" ]]; then
+            printf '%s\t' "$name" "$claude" "refs/remotes/origin/$branch" "its origin/$branch"
+        else
+            continue
+        fi
+        echo "$commit"
+    done <<<"$list"
+}
+
+# Which commit <input>.service's process says it is; nothing when it doesn't run or doesn't say.
+running_commit() { # <input>
+    local pid name=${1^^}
+    name=${name//[^A-Z0-9]/_}_GIT_COMMIT
+    pid=$(systemctl --user show "$1.service" --property=MainPID --value 2>/dev/null) || return 0
+    [[ $pid =~ ^[1-9][0-9]*$ ]] || return 0
+    { sed -zn "s/^$name=//p" "$proc/$pid/environ" | tr '\0' '\n' | head -1; } 2>/dev/null || true
+}
+
+# What a switch would leave behind, and what the last one did; nothing without a lock.
+lock_lines() { # <system link>
+    local lock=${WORKFLOW_REPOS_DIR:-$HOME/repos}/nix/flake.lock inputs name repo ref words commit wanted
+    local written switched running line count
+    [[ -e $lock ]] || return 0
+    if ! inputs=$(own_inputs "$lock" 2>/dev/null); then
+        echo "flake.lock: can't be read"
+        return 0
+    fi
+    if [[ -L $1 ]]; then
+        written=$(stat -c %Y "$lock")
+        switched=$(stat -c %Y "$1")
+        ((written <= switched)) || echo "flake.lock: written $(date -d "@$written" '+%m-%d %H:%M'), after the last switch at $(date -d "@$switched" '+%m-%d %H:%M')"
+    fi
+    while IFS=$'\t' read -r name repo ref words commit; do
+        [[ -n $name ]] || continue
+        if ! wanted=$(git -C "$repo" rev-parse -q --verify "$ref" 2>/dev/null) || [[ $commit == - ]]; then
+            echo "flake.lock: $name can't be compared with $words"
+        elif [[ $commit != "$wanted" ]]; then
+            line="flake.lock: $name is at ${commit:0:7}, $words is at ${wanted:0:7}"
+            if git -C "$repo" merge-base --is-ancestor "$commit" "$wanted" 2>/dev/null; then
+                count=$(git -C "$repo" rev-list --count "$commit..$wanted")
+                line+=", $count commits newer"
+            fi
+            echo "$line"
+        fi
+        running=$(running_commit "$name")
+        [[ -z $running || $running == "$commit" ]] || echo "running: $name is at ${running:0:7}, flake.lock names ${commit:0:7}"
+    done <<<"$inputs"
+}
+
 part_system() {
-    local link=${WORKFLOW_OVERVIEW_SYSTEM:-/run/current-system} words target mtime was_target was_mtime at email
+    local link=${WORKFLOW_OVERVIEW_SYSTEM:-/run/current-system} words lines target mtime was_target was_mtime at email
     words=$(installed_words)
+    lines=$(lock_lines "$link")
+    words+=${lines:+${words:+$'\n'}$lines}
     [[ -z $words ]] || echo "$words"
+    # For the news of a switch, on one line and without what couldn't be compared.
+    words=$(sed "/can't be /d" <<<"$words")
+    words=${words//$'\n'/; }
     email=$(git config --global --get user.email) || email=''
     if [[ ${email,,} == *.invalid ]]; then
         echo "git: the global user.email is $email, a test's"
