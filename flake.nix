@@ -55,6 +55,7 @@
           packages = [
             (pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml)
             pkgs.cargo-nextest
+            pkgs.nodejs
             pkgs.pkg-config
           ];
           # What Tauri (claude-usage-app) builds and runs against on Linux.
