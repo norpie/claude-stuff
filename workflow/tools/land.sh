@@ -349,15 +349,43 @@ find_worktree() { # <branch>; sets worktree, lock_reason and locked
     wait "$!"
 }
 
+agent_transcript() { # <agent id>
+    find "$HOME/.claude/projects" -path "*/subagents/agent-$1.jsonl" -printf '%T@ %p\n' 2>/dev/null |
+        sort -rn | sed -n '1s/^[^ ]* //p'
+}
+
+# The agents an agent started, without those whose last start, resume, TaskStop or notice in its transcript says they
+# were stopped or failed. A resume of any other agent doesn't count: a coder's message to its worker is one too.
+agent_children() { # <transcript>
+    jq -nRr '
+        def text: if type == "array" then .[] | .text? else . end | strings;
+        def notices(start): scan(start + "([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(completed|failed|killed|stopped)")
+            | {id: .[0], to: .[1]};
+        def sent: notices("<task-notification>(?:\\s|\\\\n)*<task-id>");
+        [inputs as $line | [$line | fromjson?]
+            | if . == [] then $line | split("\"type\":\"tool_(?:use|result)\""; null)[0] | sent
+              else .[0] | objects
+                | (select(.type == "user") | .toolUseResult | objects
+                        | (select(.isAsync == true) | .agentId | strings | {id: ., to: "started"}),
+                            (.revivedAgentId | strings | {id: ., to: "revived"}),
+                            (.task_id | strings | {id: ., to: "TaskStop"})),
+                    (., (.attachment | objects) | select(.origin.kind? == "task-notification")
+                        | (.message.content?, .prompt?) | text | notices("<task-id>")),
+                    (select(.type == "api-request-blob" and .message.role? == "user") | .message.content | text | sent)
+              end] as $events
+        | (reduce $events[] as $e ({}; .[$e.id] = $e.to)) as $last
+        | [$events[] | select(.to == "started") | .id] | unique[]
+        | select($last[.] | IN("TaskStop", "failed", "killed", "stopped") | not)' "$1" 2>/dev/null || true
+}
+
 # Says what an agent is doing, or returns 1 when its transcript shows that it has ended. The tasks it started and
 # stopped are read from the fields Claude Code records, since a transcript can quote another one's text. A task
 # stopped with TaskStop and a Monitor that reached its timeout get no notification with a final status. An agent
 # the lead stopped ends on the harness's "[Request interrupted by user...]" row instead of an end_turn. Claude Code can
 # write a prompt_snapshot after the last message; any other row there counts as work.
-agent_busy() { # <agent id>
-    local transcript state
-    transcript=$(find "$HOME/.claude/projects" -path "*/subagents/agent-$1.jsonl" -printf '%T@ %p\n' 2>/dev/null |
-        sort -rn | sed -n '1s/^[^ ]* //p')
+agent_busy() { # <agent id> [ids already looked at]
+    local transcript state child answer busy='' seen=" ${2-} $1 "
+    transcript=$(agent_transcript "$1")
     if [[ -z $transcript ]]; then
         echo "agent $1 counts as running: it has no transcript under ~/.claude/projects"
         return
@@ -389,7 +417,20 @@ agent_busy() { # <agent id>
           then "working"
           else "waiting " + ($started - $stopped - $ended | unique | join(", ")) end' "$transcript" 2>/dev/null) || state=''
     case $state in
-        "waiting ") return 1 ;;
+        "waiting ")
+            # A child's "completed" notice ends one turn of it: it can be resumed, or go on when its own run ends.
+            # Its own transcript says which.
+            for child in $(agent_children "$transcript"); do
+                [[ $seen != *" $child "* ]] || continue
+                seen+="$child "
+                [[ -n $(agent_transcript "$child") ]] || continue
+                answer=$(agent_busy "$child" "$seen") || continue
+                [[ $answer != "agent $child counts as running"* ]] || continue
+                busy+="${busy:+, }$child"
+            done
+            [[ -n $busy ]] || return 1
+            echo "agent $1 is waiting on its own background work ($busy)"
+            ;;
         "waiting "*) echo "agent $1 is waiting on its own background work (${state#waiting })" ;;
         working) echo "agent $1 is still working" ;;
         *) echo "agent $1 counts as running: its transcript can't be read ($transcript)" ;;

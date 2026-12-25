@@ -307,6 +307,69 @@ entry '{"type":"attachment","attachment":{"origin":{"kind":"task-notification"},
 says_text
 agent_ended "an agent waits until its background tasks and its own agents have ended"
 
+# <agent id> <command...>: the command writes to that agent's transcript.
+as_agent() {
+    local transcript=${transcript%/*}/agent-$1.jsonl
+    "${@:2}"
+}
+resumes() { tool_result "{\"success\":true,\"revivedAgentId\":\"$1\"}"; }
+new_child() { # <status of the notice the parent got>
+    new_agent
+    rm -f -- "${transcript%/*}"/agent-a[0-9].jsonl
+    tool_result '{"isAsync":true,"agentId":"a1"}'
+    notice a1 "<status>$1</status>"
+    says_text
+    as_agent a1 calls_tool
+}
+waits_on_child='agent x1 is waiting on its own background work \(a1\)'
+
+new_child completed
+refused 4 "$waits_on_child" one
+as_agent a1 tool_result '{"backgroundTaskId":"b1"}'
+as_agent a1 says_text
+refused 4 "$waits_on_child" one
+as_agent a1 notice b1 '<status>completed</status>'
+as_agent a1 says_text
+agent_ended "an agent waits while one of its own works or waits, though it was told that one completed"
+
+new_child killed
+resumes a1
+says_text
+refused 4 "$waits_on_child" one
+as_agent a1 says_text
+agent_ended "an agent waits for one of its own that it resumed"
+
+new_child completed
+as_agent a1 says_text
+as_agent a1 tool_result '{"isAsync":true,"agentId":"a2"}'
+as_agent a1 tool_result '{"isAsync":true,"agentId":"x1"}'
+as_agent a1 notice a2 '<status>completed</status>'
+as_agent a1 notice x1 '<status>completed</status>'
+as_agent a1 says_text
+as_agent a2 calls_tool
+refused 4 "$waits_on_child" one
+as_agent a2 says_text
+agent_ended "a child's own children count, and agents that name each other end the search"
+
+new_child completed
+tool_result '{"message":"stopped","task_id":"a1","task_type":"local_agent"}'
+says_text
+agent_ended "a child stopped with TaskStop in mid-call has ended"
+
+new_child failed
+agent_ended "a child that failed in mid-call has ended"
+
+new_agent
+rm -f -- "${transcript%/*}"/agent-a[0-9].jsonl
+resumes a1
+says_text
+as_agent a1 calls_tool
+agent_ended "a resumed agent that isn't the agent's own child doesn't count"
+
+new_child completed
+echo 5 >"${transcript%/*}/agent-a1.jsonl"
+agent_ended "a child whose transcript can't be read doesn't hold the agent up"
+
 new_agent
 tool_result '{"backgroundTaskId":"b1"}'
 tool_result '{"message":"stopped","task_id":"b1","task_type":"local_bash"}'

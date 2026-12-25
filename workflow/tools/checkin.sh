@@ -62,6 +62,75 @@ while IFS= read -r br; do
     [[ -n $br ]] && parked[$br]=1
 done < <(cat -- "$main/.claude/parked-branches.txt" 2>/dev/null || true)
 
+pending_in() { # <transcript>; prints the tasks it started that have no final status
+    # A notice written while the disk was full can lose its origin to a line cut short; the copy of it the agent was sent
+    # (an api-request-blob) or the raw text of the damaged line still shows the task ended. A damaged line can run on
+    # into the next entry, so only its text before any tool call or result counts.
+    jq -nRr '
+        [inputs] | map(fromjson?) as $entries | map(select([fromjson?] == [])) as $damaged
+        | [$entries[] | select(.type == "user") | (.timestamp // "") as $at | .toolUseResult | objects
+            | .backgroundTaskId, (select(.isAsync == true) | .agentId),
+                (select(.persistent == true or (.timeoutMs | type) != "number"
+                    or ($at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) + .timeoutMs / 1000 > now) | .taskId)
+            | strings] as $started
+        | [$entries[] | select(.type == "user") | .toolUseResult | objects | .task_id | strings] as $stopped
+        | [($entries[] | ., (.attachment | objects) | select(.origin.kind? == "task-notification")
+                | (.message.content?, .prompt?) | if type == "array" then .[] | .text? else . end | strings
+                | scan("<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(?:completed|failed|killed|stopped)")),
+            (($entries[] | select(.type == "api-request-blob" and .message.role? == "user")
+                    | .message.content | if type == "array" then .[] | .text? else . end | strings),
+                ($damaged[] | split("\"type\":\"tool_(?:use|result)\""; null)[0])
+                | scan("<task-notification>(?:\\s|\\\\n)*<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(?:completed|failed|killed|stopped)"))
+            | .[0]] as $ended
+        | $started - $stopped - $ended | unique | join(" ")' "$1" 2>/dev/null || true
+}
+
+# As `agent_children` in land.sh.
+agent_children() { # <transcript>
+    jq -nRr '
+        def text: if type == "array" then .[] | .text? else . end | strings;
+        def notices(start): scan(start + "([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(completed|failed|killed|stopped)")
+            | {id: .[0], to: .[1]};
+        def sent: notices("<task-notification>(?:\\s|\\\\n)*<task-id>");
+        [inputs as $line | [$line | fromjson?]
+            | if . == [] then $line | split("\"type\":\"tool_(?:use|result)\""; null)[0] | sent
+              else .[0] | objects
+                | (select(.type == "user") | .toolUseResult | objects
+                        | (select(.isAsync == true) | .agentId | strings | {id: ., to: "started"}),
+                            (.revivedAgentId | strings | {id: ., to: "revived"}),
+                            (.task_id | strings | {id: ., to: "TaskStop"})),
+                    (., (.attachment | objects) | select(.origin.kind? == "task-notification")
+                        | (.message.content?, .prompt?) | text | notices("<task-id>")),
+                    (select(.type == "api-request-blob" and .message.role? == "user") | .message.content | text | sent)
+              end] as $events
+        | (reduce $events[] as $e ({}; .[$e.id] = $e.to)) as $last
+        | [$events[] | select(.to == "started") | .id] | unique[]
+        | select($last[.] | IN("TaskStop", "failed", "killed", "stopped") | not)' "$1" 2>/dev/null || true
+}
+
+# The agents it started that work or wait by their own transcripts, as `agent_busy` in land.sh judges them.
+busy_children() { # <transcript> [ids already looked at]
+    local child log state busy='' seen=" ${2-} "
+    for child in $(agent_children "$1"); do
+        [[ $seen != *" $child "* ]] || continue
+        seen+="$child "
+        log=$(find "$projects" -path "*/subagents/agent-$child.jsonl" -printf '%T@ %p\n' 2>/dev/null |
+            sort -rn | sed -n '1s/^[^ ]* //p')
+        [[ -n $log ]] || continue
+        state=$(jq -nRr '
+            [inputs] | (first(reverse[] | (fromjson? | objects) // null
+                    | select(.type != "attachment" or .attachment.type != "prompt_snapshot")) // null)
+            | if (.type == "assistant" and .message.stop_reason == "end_turn")
+                    or (.type == "user" and ([.message.content | if type == "array" then .[] | .text? else . end
+                        | strings | select(startswith("[Request interrupted by user"))] != []))
+              then "ended" else "working" end' "$log" 2>/dev/null) || continue
+        if [[ $state == working || -n $(pending_in "$log") || -n $(busy_children "$log" "$seen") ]]; then
+            busy+="${busy:+ }$child"
+        fi
+    done
+    echo "$busy"
+}
+
 # Claude Code keeps a session's subagents in ~/.claude/projects/<path, non-alphanumerics as ->/<session>/subagents/
 # agent-<id>.jsonl. An agent that has ended its turn is waiting when a task it started (a background run, a Monitor or
 # an agent) has no task notification with a final status yet. The tasks are read from the fields Claude Code records,
@@ -84,30 +153,12 @@ while IFS= read -r log; do
     idle=$(((now - $(stat -c %Y "$log")) / 60))
     meta=${log%.jsonl}.meta.json
     what="$(jq -r '"\(.agentType // "agent") \"\(.description // "")\""' "$meta" 2>/dev/null || echo agent) ($(basename -- "$log" .jsonl))"
-    # A notice written while the disk was full can lose its origin to a line cut short; the copy of it the agent was sent
-    # (an api-request-blob) or the raw text of the damaged line still shows the task ended. A damaged line can run on
-    # into the next entry, so only its text before any tool call or result counts.
-    pending=$(jq -nRr '
-        [inputs] | map(fromjson?) as $entries | map(select([fromjson?] == [])) as $damaged
-        | [$entries[] | select(.type == "user") | (.timestamp // "") as $at | .toolUseResult | objects
-            | .backgroundTaskId, (select(.isAsync == true) | .agentId),
-                (select(.persistent == true or (.timeoutMs | type) != "number"
-                    or ($at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) + .timeoutMs / 1000 > now) | .taskId)
-            | strings] as $started
-        | [$entries[] | select(.type == "user") | .toolUseResult | objects | .task_id | strings] as $stopped
-        | [($entries[] | ., (.attachment | objects) | select(.origin.kind? == "task-notification")
-                | (.message.content?, .prompt?) | if type == "array" then .[] | .text? else . end | strings
-                | scan("<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(?:completed|failed|killed|stopped)")),
-            (($entries[] | select(.type == "api-request-blob" and .message.role? == "user")
-                    | .message.content | if type == "array" then .[] | .text? else . end | strings),
-                ($damaged[] | split("\"type\":\"tool_(?:use|result)\""; null)[0])
-                | scan("<task-notification>(?:\\s|\\\\n)*<task-id>([a-z0-9]+)</task-id>(?:(?!<task-id>)[\\s\\S]){0,600}?<status>(?:completed|failed|killed|stopped)"))
-            | .[0]] as $ended
-        | $started - $stopped - $ended | unique | join(" ")' "$log" 2>/dev/null || true)
+    pending=$(pending_in "$log")
     # As in `agent_busy`, a prompt_snapshot after the last message is passed over.
     if jq -nRe '[inputs] | first(reverse[] | (fromjson? | objects) // null
             | select(.type != "attachment" or .attachment.type != "prompt_snapshot"))
         | .type == "assistant" and .message.stop_reason == "end_turn"' "$log" >/dev/null 2>&1; then
+        [[ -n $pending ]] || pending=$(busy_children "$log" "${id#agent-}")
         if [[ -n $pending ]]; then
             agents_busy=1
             ((idle < 45)) || say "agent: $what has waited on its own background work ($pending) for ${idle} min"

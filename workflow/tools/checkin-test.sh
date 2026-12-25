@@ -100,6 +100,28 @@ says_text
 aged quoted 120
 silent quoted "an agent that only quoted another transcript isn't reported"
 
+new_agent parent
+tool_result '{"isAsync":true,"agentId":"a9"}'
+entry '{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-id>a9</task-id> <status>completed</status>"}}'
+says_text
+aged parent 15
+wt=$repo/.claude/worktrees/agent-parent
+git -C "$repo" worktree add -q -b worktree-agent-parent "$wt"
+git -C "$wt" commit -q --allow-empty -m "step 1"
+jq -n --arg wt "$wt" '{agentType: "worker", spawnDepth: 1, worktreePath: $wt}' >"$projects/agent-parent.meta.json"
+new_agent a9
+calls_tool
+silent parent "a worker whose coder is at work isn't taken for stopped"
+says_text
+reports parent 'stopped 15 min ago with worktree-agent-parent not in main' "it is once the coder has ended"
+tool_result '{"backgroundTaskId":"b1"}'
+says_text
+aged parent 50
+reports parent 'waited on its own background work (a9) for 50 min' "a worker whose coder waits on a run waits on the coder"
+git -C "$repo" worktree remove "$wt"
+git -C "$repo" branch -qD worktree-agent-parent
+rm "$projects"/agent-parent.* "$projects/agent-a9.jsonl"
+
 new_agent stuck
 calls_tool
 aged stuck 30
