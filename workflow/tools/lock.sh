@@ -1068,6 +1068,28 @@ if [[ -n $timed_out ]]; then
     status=124
 fi
 
+scope_busy() {
+    local state
+    state=$(systemctl --user show -p ActiveState --value "$scope" 2>/dev/null) || return 1
+    [[ $state == active || $state == deactivating ]]
+}
+# A run stopped at its limit or by a signal leaves nothing in its scope. Past the limit the command has had its SIGTERM;
+# after a signal the others get one and a few seconds. The lock is held until they are gone or sent SIGKILL.
+stop_scope() {
+    local since=$BASH_MONOSECONDS
+    if [[ -z $timed_out ]]; then
+        got_signal='' child=''
+        systemctl --user kill --signal=TERM "$scope" 2>/dev/null || true
+        # A second signal ends the wait at once.
+        while [[ -z $got_signal ]] && ((BASH_MONOSECONDS - since < 5)) && scope_busy; do
+            read -r -t 0.1 -u "$idle_fd" || true
+        done
+    fi
+    systemctl --user kill --signal=KILL "$scope" 2>/dev/null || true
+}
+# A nested run has no scope of its own, and a run that ends by itself keeps its daemons.
+[[ -z $scope || $mode == load || -z $timed_out$got_signal ]] || stop_scope
+
 # Says why a run ended with 137, if its scope was killed for memory. The unit's result can be a moment behind.
 report_oom() {
     local try key value result active peak shown

@@ -354,6 +354,61 @@ EOF
     eventually "a child that ignores SIGTERM ends" gone "$(<"$tmp/child.pid")"
     passed "the time limit ends a child that ignores SIGTERM"
 
+    rm -f "$tmp/orphan.pid"
+    WORKFLOW_LOCK_LIMIT_SECONDS=5 exits 124 locked --build sh -c \
+        '(sh -c "echo \$\$ >\"$T/orphan.pid\"; exec sleep 60" &); sleep 60'
+    eventually "a process whose parent has ended is stopped at the limit" gone "$(<"$tmp/orphan.pid")"
+    passed "the time limit ends a process whose parent has ended"
+
+    # Runs the script as a job, sends the lock the signals a second apart and leaves its exit code in $got.
+    signalled() { # <script> <signal...>
+        local script=$1 holder signal
+        shift
+        rm -f "$tmp/kid.pid"
+        "$lock" --build sh -c "$script" 2>"$tmp/signalled.err" &
+        holder=$!
+        echo "$holder" >>"$tmp/pids"
+        eventually "the command starts its child" test -s "$tmp/kid.pid"
+        for signal; do
+            kill -s "$signal" "$holder"
+            sleep 1
+        done
+        got=0
+        wait "$holder" || got=$?
+    }
+    for case in TERM:143 HUP:129; do
+        signalled 'sleep 60 & echo $! >"$T/kid.pid"; wait' "${case%:*}"
+        [[ $got == "${case#*:}" ]] || fail "${case%:*} gave exit $got"
+        eventually "${case%:*} to the lock ends the command's child" gone "$(<"$tmp/kid.pid")"
+        passed "${case%:*} to the lock ends the command's children too"
+    done
+
+    # The child takes note of SIGTERM and goes on, so only SIGKILL ends it.
+    stubborn='sh -c "trap \"echo >\\\"\$T/asked\\\"\" TERM; echo \$\$ >\"$T/kid.pid\"
+        while [ ! -e \"$T/stop\" ]; do sleep 0.05; done" & wait'
+    rm -f "$tmp/asked"
+    began=$BASH_MONOSECONDS
+    signalled "$stubborn" TERM
+    took=$((BASH_MONOSECONDS - began))
+    [[ $got == 143 && -e $tmp/asked ]] || fail "exit $got, and the child wasn't sent SIGTERM first"
+    ((took >= 4 && took < 15)) || fail "a child that ignores SIGTERM held the lock $took s"
+    eventually "a child that ignores SIGTERM is killed" gone "$(<"$tmp/kid.pid")"
+    passed "a child that goes on after SIGTERM is killed a few seconds later, with the lock held till then"
+
+    began=$BASH_MONOSECONDS
+    signalled "$stubborn" TERM TERM
+    took=$((BASH_MONOSECONDS - began))
+    ((took < 4)) || fail "after a second signal the lock was held $took s"
+    eventually "a second signal kills the child" gone "$(<"$tmp/kid.pid")"
+    exits 0 timeout 10 "$lock" --quiet true
+    passed "a second signal kills what is left and frees the lock"
+
+    exits 0 locked --need alpha sh -c 'sleep 60 </dev/null >/dev/null 2>&1 & echo $! >"$T/beside.pid"
+        WORKFLOW_LOCK_LIMIT_SECONDS=1 "$LOCK" --build sleep 30
+        [ $? = 124 ] && kill -0 "$(cat "$T/beside.pid")"'
+    kill "$(<"$tmp/beside.pid")"
+    passed "a nested run stopped at its limit leaves the outer run's processes"
+
     mkdir "$tmp/fake"
     printf '#!/bin/sh\necho called >>"$T/calls"\nexit 1\n' >"$tmp/fake/systemd-run"
     chmod +x "$tmp/fake/systemd-run"
