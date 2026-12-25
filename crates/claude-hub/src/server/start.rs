@@ -198,6 +198,20 @@ impl Starts {
         }
     }
 
+    /// Whether a start made before `start_id` is still bringing the same past session up.
+    fn resuming_before(&self, start_id: &str) -> bool {
+        let Some(at) = self.list.iter().position(|s| s.start_id == start_id) else {
+            return false;
+        };
+        let own = &self.list[at];
+        own.resume.is_some()
+            && self.list.iter().take(at).any(|s| {
+                s.resume == own.resume
+                    && s.backend == own.backend
+                    && matches!(s.status, StartStatus::Starting | StartStatus::Launched)
+            })
+    }
+
     /// The session's hello: its start, if the hub made it and it wasn't ready yet, turns ready.
     pub fn hello(
         &mut self,
@@ -297,20 +311,21 @@ pub(super) fn request(sh: &Arc<Shared>, asked: Request, device_name: &str) -> Op
         start.reason = Some("bad_start".to_string());
         return Some(start);
     }
-    {
+    let resuming = {
         let mut starts = sh.starts();
         if let Some(known) = starts.get(&start_id) {
             return Some(known.clone());
         }
         starts.insert(start.clone());
-    }
+        starts.resuming_before(&start_id)
+    };
     sh.publish_start(start.clone());
     let sh = sh.clone();
     tokio::spawn(async move {
         if orchestrator {
             run_orchestrator(sh, start).await;
         } else {
-            run(sh, start).await;
+            run(sh, start, resuming).await;
         }
     });
     None
@@ -328,7 +343,9 @@ fn fail(sh: &Shared, start_id: &str, reason: &str, output: Option<String>) {
     }
 }
 
-async fn run(sh: Arc<Shared>, start: StartInfo) {
+/// `resuming`: an earlier start of the same past session hadn't ended when this one was asked for.
+/// That is looked up before the state is, as a hello reaches the state before its start turns ready.
+async fn run(sh: Arc<Shared>, start: StartInfo, resuming: bool) {
     let id = start.start_id.clone();
     let checked = {
         let cfg = sh.start.clone();
@@ -341,10 +358,11 @@ async fn run(sh: Arc<Shared>, start: StartInfo) {
         Ok(found) => found,
         Err(reason) => return fail(&sh, &id, reason, None),
     };
-    let live = start
-        .resume
-        .as_deref()
-        .is_some_and(|resumed| sh.state().live_sessions().any(|(live, _)| live == resumed));
+    let live = resuming
+        || start
+            .resume
+            .as_deref()
+            .is_some_and(|resumed| sh.state().live_sessions().any(|(live, _)| live == resumed));
     let asked = start.backend.as_deref().unwrap_or(claude::ID);
     let Some(backend) = sh.backend(asked).cloned() else {
         return fail(&sh, &id, "unknown_backend", None);
@@ -593,6 +611,41 @@ mod tests {
         starts.insert(info("b", "s1"));
         assert_eq!(starts.hello("s1", None, 5).unwrap().start_id, "b");
         assert_eq!(starts.hello("s1", None, 6), None);
+    }
+
+    #[test]
+    fn a_past_session_is_being_resumed_until_its_earlier_start_ends() {
+        let resume = |id: &str, session: &str, status: StartStatus| {
+            let mut start = info(id, session);
+            start.resume = Some(session.into());
+            start.status = status;
+            start
+        };
+        let mut other_backend = resume("codex", "s1", StartStatus::Launched);
+        other_backend.backend = Some("codex".into());
+        let mut starts = Starts::default();
+        starts.insert(resume("failed", "s1", StartStatus::Failed));
+        starts.insert(resume("ready", "s1", StartStatus::Ready));
+        starts.insert(other_backend);
+        starts.insert(resume("other", "s2", StartStatus::Starting));
+        starts.insert(resume("first", "s1", StartStatus::Starting));
+        assert!(!starts.resuming_before("first"));
+        starts.insert(resume("second", "s1", StartStatus::Starting));
+        assert!(starts.resuming_before("second"));
+        assert!(!starts.resuming_before("first"));
+
+        starts.update("first", 2, |s| s.status = StartStatus::Launched);
+        starts.update("second", 2, |s| s.status = StartStatus::Failed);
+        starts.insert(resume("third", "s1", StartStatus::Starting));
+        assert!(starts.resuming_before("third"));
+        starts.update("first", 3, |s| s.status = StartStatus::Failed);
+        starts.update("third", 3, |s| s.status = StartStatus::Failed);
+        starts.insert(resume("fourth", "s1", StartStatus::Starting));
+        assert!(!starts.resuming_before("fourth"));
+
+        starts.insert(info("new", "s3"));
+        starts.insert(info("newer", "s3"));
+        assert!(!starts.resuming_before("newer"));
     }
 
     #[test]

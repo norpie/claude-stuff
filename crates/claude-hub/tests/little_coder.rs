@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::Message;
 
 const OLD: &str = "01a2a000-0000-7000-8000-000000000001";
@@ -92,6 +93,7 @@ async fn serve(
     mut session_id: String,
     got: UnboundedSender<Value>,
     mut push: UnboundedReceiver<Value>,
+    mut gate: Option<watch::Receiver<bool>>,
 ) {
     let (from, mut to) = tokio::io::split(stream);
     let mut lines = BufReader::new(from).lines();
@@ -105,6 +107,11 @@ async fn serve(
                 };
                 let message: Value = serde_json::from_str(&text).unwrap();
                 let _ = got.send(message.clone());
+                if message["type"] == "get_state"
+                    && let Some(gate) = &mut gate
+                {
+                    gate.wait_for(|open| *open).await.unwrap();
+                }
                 let data = match message["type"].as_str().unwrap() {
                     "extension_ui_response" => continue,
                     "get_state" => json!({
@@ -153,6 +160,14 @@ async fn serve(
 
 /// A backend whose every process is a fake, handed out on the channel.
 fn little_coder(agent_dir: &Path) -> (LittleCoder, UnboundedReceiver<Server>) {
+    gated_little_coder(agent_dir, None)
+}
+
+/// With a gate, a resumed session's fake holds back its state until the gate holds true.
+fn gated_little_coder(
+    agent_dir: &Path,
+    gate: Option<watch::Receiver<bool>>,
+) -> (LittleCoder, UnboundedReceiver<Server>) {
     let (servers, connected) = mpsc::unbounded_channel();
     let backend = LittleCoder::with_connect(agent_dir.to_path_buf(), move |open| {
         let session_id = match &open {
@@ -163,7 +178,8 @@ fn little_coder(agent_dir: &Path) -> (LittleCoder, UnboundedReceiver<Server>) {
         let (ours, theirs) = tokio::io::duplex(1 << 20);
         let (push, pushed) = mpsc::unbounded_channel();
         let (got_tx, got) = mpsc::unbounded_channel();
-        tokio::spawn(serve(theirs, session_id, got_tx, pushed));
+        let gate = gate.clone().filter(|_| matches!(open, Open::Resume(..)));
+        tokio::spawn(serve(theirs, session_id, got_tx, pushed, gate));
         let _ = servers.send(Server { open, push, got });
         let (reader, writer) = tokio::io::split(ours);
         Session::connect(reader, writer)
@@ -186,7 +202,14 @@ async fn session_server(servers: &mut UnboundedReceiver<Server>) -> Server {
 
 /// A session file of the folder `/somewhere` with a prompt and an image a tool gave.
 fn past_session(agent_dir: &Path) {
-    let folder = agent_dir.join("sessions/--somewhere--");
+    past_session_in(agent_dir, Path::new("/somewhere"));
+}
+
+/// The same, of the folder `cwd`.
+fn past_session_in(agent_dir: &Path, cwd: &Path) {
+    let cwd = cwd.to_str().unwrap();
+    let name = cwd.trim_start_matches('/').replace('/', "-");
+    let folder = agent_dir.join(format!("sessions/--{name}--"));
     std::fs::create_dir_all(&folder).unwrap();
     let entry = |id: &str, parent: Option<&str>, message: Value| {
         json!({"type": "message", "id": id, "parentId": parent,
@@ -194,7 +217,7 @@ fn past_session(agent_dir: &Path) {
     };
     let lines = [
         json!({"type": "session", "version": 3, "id": OLD,
-            "timestamp": "2026-12-01T10:00:00.000Z", "cwd": "/somewhere"}),
+            "timestamp": "2026-12-01T10:00:00.000Z", "cwd": cwd}),
         entry(
             "a",
             None,
@@ -559,10 +582,14 @@ struct Hub {
 }
 
 async fn hub() -> Hub {
+    gated_hub(None).await
+}
+
+async fn gated_hub(gate: Option<watch::Receiver<bool>>) -> Hub {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("root");
     std::fs::create_dir_all(root.join("proj")).unwrap();
-    let (backend, servers) = little_coder(&dir.path().join("agent"));
+    let (backend, servers) = gated_little_coder(&dir.path().join("agent"), gate);
     let socket = dir.path().join("mod.sock");
     let config = Config {
         socket: socket.clone(),
@@ -667,20 +694,26 @@ impl Client {
     }
 
     async fn start(&mut self, hub: &Hub, id: &str) -> StartInfo {
+        self.ask_start(hub, id, None).await;
+        self.started(id, StartStatus::Ready).await
+    }
+
+    async fn ask_start(&mut self, hub: &Hub, id: &str, resume: Option<&str>) {
         self.send(&ClientMsg::Start {
             start_id: id.into(),
             root: hub.root.clone(),
             path: "proj".into(),
             model: None,
             agent: None,
-            resume: None,
+            resume: resume.map(Into::into),
             backend: Some("little-coder".into()),
         })
         .await;
+    }
+
+    async fn started(&mut self, id: &str, status: StartStatus) -> StartInfo {
         self.wait(|m| match m {
-            ServerMsg::Start(s) if s.start_id == id && s.status == StartStatus::Ready => {
-                Some(s.clone())
-            }
+            ServerMsg::Start(s) if s.start_id == id && s.status == status => Some(s.clone()),
             _ => None,
         })
         .await
@@ -799,6 +832,28 @@ async fn a_session_is_replaced_stopped_and_the_rest_closed_with_the_hub() {
     assert!(other.got.try_recv().is_ok_and(|m| m["type"] != EOF));
     hub.handle.stop().await;
     other.expect(EOF).await;
+}
+
+#[tokio::test]
+async fn of_two_resumes_of_a_past_session_only_the_first_starts_a_process() {
+    let (release, gate) = watch::channel(false);
+    let mut hub = gated_hub(Some(gate)).await;
+    let cwd = Path::new(&hub.root).join("proj").canonicalize().unwrap();
+    past_session_in(&hub._dir.path().join("agent"), &cwd);
+    let mut client = Client::new(&hub).await;
+
+    client.ask_start(&hub, "a", Some(OLD)).await;
+    client.ask_start(&hub, "b", Some(OLD)).await;
+    let refused = client.started("b", StartStatus::Failed).await;
+    assert_eq!(refused.reason.as_deref(), Some("live"));
+
+    release.send(true).unwrap();
+    let first = client.started("a", StartStatus::Ready).await;
+    assert_eq!(first.session_id.as_deref(), Some(OLD));
+    let resumed = session_server(&mut hub.servers).await;
+    assert!(matches!(resumed.open, Open::Resume(..)));
+    assert!(hub.servers.try_recv().is_err(), "a second process");
+    hub.handle.stop().await;
 }
 
 #[tokio::test]
