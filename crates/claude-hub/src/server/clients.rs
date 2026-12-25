@@ -18,6 +18,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use super::backend::{Choices, claude};
 use super::devices::{DeviceKind, Refusal};
@@ -36,6 +37,9 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const HISTORY_READS: usize = 2;
 /// How long a backend has to say which models it takes.
 const CHOICES_WAIT: Duration = Duration::from_secs(5);
+/// A prompt is one frame: its four 5 MiB images are 26.7 MiB in base64, more than tungstenite's
+/// default of 16 MiB.
+const MAX_FRAME: usize = 32 << 20;
 
 type Ws = WebSocketStream<TlsStream<TcpStream>>;
 
@@ -68,7 +72,9 @@ pub(super) async fn accept_loop(
                     .await
                     .ok()?
                     .ok()?;
-                let upgrade = tokio_tungstenite::accept_hdr_async(tls, only_ws);
+                let config = WebSocketConfig::default().max_frame_size(Some(MAX_FRAME));
+                let upgrade =
+                    tokio_tungstenite::accept_hdr_async_with_config(tls, only_ws, Some(config));
                 tokio::time::timeout(HANDSHAKE_TIMEOUT, upgrade)
                     .await
                     .ok()?

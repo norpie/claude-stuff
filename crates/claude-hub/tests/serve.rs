@@ -5,14 +5,15 @@ use claude_hub::client::{self, Client, Credentials, Update, Ws};
 use claude_hub::pairing::{Fingerprint, Pairing};
 use claude_hub::protocol::{
     Action, ClientMsg, CommandInfo, CommandStatus, Event, FolderListing, GitDiffRef, GitDiffSource,
-    HistoryPage, PeerFrame, QuestionOutcome, Resume, ServerMsg, SessionRole, StartInfo,
-    StartStatus,
+    HistoryPage, PeerFrame, PromptImage, QuestionOutcome, Resume, ServerMsg, SessionRole,
+    StartInfo, StartStatus,
 };
 use claude_hub::server::start::StartConfig;
 use claude_hub::server::{
     Config, DEFAULT_FIRST_MESSAGE_TIMEOUT, DEFAULT_TELL_AFTER, Handle, Options, serve, serve_with,
     serve_with_projects,
 };
+use claude_hub::state::COMMAND_TEXT_MAX;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1260,6 +1261,41 @@ async fn a_command_wakes_the_held_poll_and_every_client_follows_it() {
     )
     .await;
     assert_eq!(reply["commands"], json!([]));
+    hub.handle.stop().await;
+}
+
+#[tokio::test]
+async fn the_largest_prompt_the_tui_sends_is_taken_on_the_same_connection() {
+    let hub = start(Duration::from_millis(300)).await;
+    let mut phone = connect(&hub).await;
+    post(
+        &hub.socket,
+        "/mod/hello",
+        hello_runs_commands("sess-1"),
+        true,
+    )
+    .await;
+
+    // Four images of 5 MiB each, as base64 of zero bytes, and the longest text a prompt may have,
+    // in a character JSON writes as six.
+    let data = "A".repeat((5 << 20) / 3 * 4 + 3) + "=";
+    let image = PromptImage {
+        media_type: "image/png".into(),
+        data: Some(data),
+        path: None,
+    };
+    let prompt = Action::Prompt {
+        text: "\u{1}".repeat(COMMAND_TEXT_MAX),
+        images: vec![image; 4],
+    };
+    send(&mut phone, &command_msg("sess-1", "big", prompt)).await;
+
+    let c = next_command(&mut phone).await;
+    assert_eq!(status_of(&c), ("big", CommandStatus::Pending, None));
+    let Action::Prompt { images, .. } = c.action else {
+        panic!("expected a prompt");
+    };
+    assert_eq!(images.len(), 4);
     hub.handle.stop().await;
 }
 
